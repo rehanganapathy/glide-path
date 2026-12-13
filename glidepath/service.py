@@ -22,6 +22,7 @@ PLATFORM_FEE = 29900
 PER_SUBSCRIBER = 50
 DAY = 86400
 CUT_LABEL = "Price-change limit"
+TOKEN_PRICE = 500  # sample: what Supportly pays its AI provider, in US cents per million tokens
 
 
 class Refused(Exception):
@@ -230,6 +231,33 @@ class Glidepath:
     def next_billing_day(self) -> int:
         return min(s["next_renewal"] for s in self.store["customers"].values())
 
+    @staticmethod
+    def _ai_cost(snap: dict, tickets: float) -> tuple[int, int]:
+        """Tokens behind these tickets, and what they cost Supportly in US cents. Sample data:
+        each customer's tickets take a steady 40 to 80 thousand tokens."""
+        per_ticket = random.Random("tokens " + snap["name"]).randrange(40, 81) * 1000
+        tokens = round(tickets * per_ticket)
+        return tokens, round(tokens * TOKEN_PRICE / 1e6)
+
+    def setup(self) -> dict:
+        """What Supportly shared with Glidepath, and why it wants to change its pricing."""
+        snaps = list(self.store["customers"].values())
+        avg = {s["id"]: self._projection(s).avg_usage for s in snaps}
+        cost = {s["id"]: self._ai_cost(s, avg[s["id"]]) for s in snaps}
+        counted = [s for s in snaps if s["history"] and s["currency"] == "usd"]
+        curve = []
+        for step in range(21):  # AI usage from today's level to three times it
+            x = 1 + step / 10
+            spend = sum(cost[s["id"]][1] for s in counted) * x
+            curve.append({"x": x, "old": round(sum(self._projection(s).old_total for s in counted) - spend),
+                          "new": round(sum(E.new_bill(RATES["usd"], s["seats"], avg[s["id"]] * x, s["pct_off"]).total
+                                           for s in counted) - spend)})
+        return {"customers": len(snaps), "seats": sum(s["seats"] for s in snaps),
+                "revenue": {c: sum(self._projection(s).old_total for s in snaps if s["currency"] == c) for c in RATES},
+                "tickets": round(sum(avg.values())), "tokens": sum(t for t, _ in cost.values()),
+                "token_price": TOKEN_PRICE, "token_cost": sum(c for _, c in cost.values()),
+                "counted": len(counted), "curve": curve, "cap_pct": self.cap_pct}
+
     def billing_days(self, n: int = 6) -> list[int]:
         first = {"current_period_end": self.next_billing_day()}
         return [self.gw.nth_renewal(first, i) for i in range(1, n + 1)]
@@ -288,6 +316,7 @@ class Glidepath:
                 "phased": sum(1 for r in rows if r[2]),
                 "worst": {"name": worst[0]["name"], "pct": round(
                     (worst[3][1]["due"] / worst[1].old_total - 1) * 100, 1)} if worst else None,
+                "ai_cost": sum(self._ai_cost(r[0], r[1].avg_usage)[1] for r in rows),
                 "cap_pct": self.cap_pct, "going_first": going_first,
                 "switch_date": fmt_date(self.billing_days(start)[-1]),
                 "rest_date": fmt_date(self.billing_days(start + 2)[-1]),
@@ -305,6 +334,7 @@ class Glidepath:
                   "no_usage_data": not snap["history"], "state": rec["state"] if rec else None,
                   "old_label": E.money(p.old_total, snap["currency"]),
                   "new_label": E.money(p.new_total, snap["currency"]), **p.as_dict(),
+                  "tokens": self._ai_cost(snap, p.avg_usage)[0], "ai_cost": self._ai_cost(snap, p.avg_usage)[1],
                   "history": snap["history"], "pct_off": snap["pct_off"], "status": self._status(snap, p), "stage": self._stage(snap),
                   "released": bool(rec and rec["state"] == "released"),
                   "switch_date": fmt_date(rec["switch_at"]) if rec else None,

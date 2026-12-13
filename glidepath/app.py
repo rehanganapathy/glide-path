@@ -119,6 +119,11 @@ def state():
             "canary": g.canary.__dict__}
 
 
+@app.get("/api/setup")
+def setup():
+    return gp().setup()
+
+
 @app.get("/api/preview")
 def preview():
     return gp().preview()

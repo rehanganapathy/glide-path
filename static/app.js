@@ -34,9 +34,50 @@ function show(beat) {
   scrollTo(0, 0);
   if (beat === "guardrail") loadGuardrail();
   if (beat === "canary") loadRollout();
+  document.body.classList.toggle("intro", beat === "start"); // the activity feed means nothing yet
+  if (beat === "start") loadSetup();
   if (beat === "map") loadMap();
   if (beat === "stripe") loadFeatures();
 }
+
+// --------------------------------------------------------------- setup ---
+let SETUP = null;
+const tokens = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " billion" : n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " million" : Math.round(n / 1e3) + " thousand";
+async function loadSetup() {
+  const d = SETUP = await api("/api/setup"), row = (big, name, text) => `<div><dt><strong>${big}</strong></dt><dd><b>${name}</b><span class="sub">${text}</span></dd></div>`;
+  $("#shared").innerHTML = row(d.customers, "customers, from Stripe", `${d.seats} seats, paying ${sums(d.revenue)} a month`)
+    + row(tokens(d.tokens).replace(" billion", "B").replace(" million", "M"), "tokens a month, from your product", `Used to resolve ${d.tickets.toLocaleString("en-US")} tickets, counted for each customer`)
+    + row(units(d.token_cost, "usd"), "a month, from your AI provider", `At ${units(d.token_price, "usd")} per million tokens`);
+  $("#rule").textContent = `Your rule: the first AI bill can't be more than ${d.cap_pct}% above the old one. That's an example; you choose the number.`;
+  const even = d.curve.find(p => p.new >= p.old);
+  $("#why-note").textContent = `${d.counted} customers who pay in dollars and have usage data. Sample figures.` + (even && even.x > 1 ? ` AI pricing earns a little less today, and pulls ahead once usage grows about ${Math.round((even.x - 1) * 100)}%.` : "");
+  drawCurve();
+}
+function drawCurve() {
+  const svg = $("#curve"), W = svg.clientWidth, H = svg.clientHeight;
+  if (!SETUP || !W) return;
+  const c = SETUP.curve, at = c[+$("#grow").value], T = 12, B = 34, R = 18, all = c.flatMap(p => [p.old, p.new]);
+  const hi = Math.max(...all) * 1.06, lo = Math.min(0, ...all) * 1.5;
+  const X = x => 4 + (x - 1) / 2 * (W - R - 4), Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const path = k => c.map((p, i) => `${i ? "L" : "M"}${X(p.x).toFixed(1)} ${Y(p[k]).toFixed(1)}`).join("");
+  const cross = c.findIndex(p => p.new >= p.old), gap = c.slice(Math.max(0, cross));
+  const fill = gap.map((p, i) => `${i ? "L" : "M"}${X(p.x)} ${Y(p.new)}`).join("") + gap.slice().reverse().map(p => `L${X(p.x)} ${Y(p.old)}`).join("") + "Z";
+  const x = X(at.x);
+  $("#profit").innerHTML = [["old", "Seat pricing"], ["new", "AI pricing"]].map(([k, name]) => `<div class="${k}"><span>${name}</span><strong>${at[k] < 0 ? "−" : ""}${units(Math.abs(at[k]), "usd")}</strong></div>`).join("");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = `<defs><linearGradient id="lift" x1="0" x2="1"><stop offset="0" stop-color="#8fb3d1" stop-opacity="0"/><stop offset="1" stop-color="#8fb3d1" stop-opacity=".26"/></linearGradient></defs>
+    <path d="${fill}" fill="url(#lift)"/>
+    <line x1="0" x2="${W}" y1="${Y(0)}" y2="${Y(0)}" class="zero"/><text x="4" y="${Y(0) - 8}" class="axis">Break even</text>
+    <line x1="${x}" x2="${x}" y1="0" y2="${H - B}" class="guide"/>
+    <path d="${path("old")}" class="line old"/><path d="${path("new")}" class="line new"/>
+    <circle cx="${x}" cy="${Y(at.old)}" r="7" class="dot old"/><circle cx="${x}" cy="${Y(at.new)}" r="7" class="dot new"/>
+    <text x="4" y="${H - 8}" class="axis">AI use today</text><text x="${X(2)}" y="${H - 8}" text-anchor="middle" class="axis">2 times</text><text x="${W - 4}" y="${H - 8}" text-anchor="end" class="axis">3 times</text>`;
+  $("#grow-x").textContent = at.x === 1 ? "just" : `${at.x.toFixed(1).replace(".0", "")} times`;
+}
+$("#grow").oninput = drawCurve;
+const curveSize = new ResizeObserver(drawCurve);
+curveSize.observe($("#curve"));
+$("#enter").onclick = () => show("map");
 
 // ----------------------------------------------------------- customers ---
 const MOVABLE = ["ready", "phase_in"];
@@ -102,14 +143,15 @@ function drawList() {
   $("#people tbody").innerHTML = rows.map(p => {
     const top = Math.max(...p.history, 1), can = MOVABLE.includes(p.status), id = esc(p.customer);
     const isNew = p.stage === "switched" || p.stage === "done";
-    const tags = [plural(p.seats, "seat"), p.currency === "eur" && "Pays in euros", p.pct_off && `${p.pct_off}% coupon`].filter(Boolean).join(", ");
+    const tags = [plural(p.seats, "seat"), isNew && "on AI pricing", p.currency === "eur" && "Pays in euros", p.pct_off && `${p.pct_off}% coupon`].filter(Boolean).join(", ");
     const usage = p.history.length ? `<div class="use"><span class="spark" role="img" aria-label="Last ${p.history.length} months: ${p.history.join(", ")}">${p.history.map(v => `<i style="height:${Math.max(8, v / top * 100)}%"></i>`).join("")}</span>
       <span><b>${Math.round(p.avg_usage).toLocaleString("en-US")}</b><span class="sub">${Math.round(p.avg_usage / p.seats)} per seat</span></span></div>` : `<span class="sub">None recorded</span>`;
     const price = p.history.length;
     return `<tr data-c="${id}" class="${p.customer === SELECTED ? "sel" : ""}">
       <td class="tick-col"><input type="checkbox" data-pick="${id}" ${PICKED.has(p.customer) ? "checked" : ""} ${can ? "" : "disabled"} aria-label="Select ${esc(p.name)}"></td>
       <td><button type="button" class="who" data-open="${id}">${esc(p.name)}</button>${tags ? `<span class="sub">${tags}</span>` : ""}</td>
-      <td><b class="plan ${isNew ? "new-plan" : ""}">${isNew ? "AI pricing" : "Per seat"}</b></td><td>${usage}</td><td class="num">${esc(p.old_label)}</td>
+      <td>${usage}</td>
+      <td class="num">${p.history.length ? `${units(p.ai_cost, "usd")}<span class="sub">${tokens(p.tokens).replace(" million", "M")} tokens</span>` : "–"}</td><td class="num">${esc(p.old_label)}</td>
       <td class="num">${price ? esc(p.new_label) : "–"}</td>
       <td class="num ${price && p.change_pct > PREVIEW.cap_pct ? "bad" : ""}">${price ? signed(Math.round(p.change_pct)) : "–"}</td>
       <td class="mig">${migrationCell(p)}</td></tr>`;
@@ -259,6 +301,7 @@ async function drawPlan() {
     <dl class="sums">
       ${row("They pay today, a month", "", each("old"))}
       ${row("On the new plan, a month", "", each("new", m => ` <small>${signed(Math.round(m.change_pct))}</small>`))}
+      ${row("Tokens cost you, a month", "To serve these customers", [units(r.ai_cost, "usd")])}
       ${row("First bill after the switch", "Seats only. AI usage is billed a month later, so plan for the dip.", each("first_run"))}
       ${r.phased ? row("Second bill, with usage", "After phase-in credits", each("second_run")) + row("Credits you give", `To phase in ${plural(r.phased, "customer")}`, each("credits")) : ""}
       ${row("Biggest rise for anyone", `${esc(r.worst.name)}, first bill with usage. The example limit is ${r.cap_pct}%.`, [signed(r.worst.pct)])}
@@ -311,6 +354,24 @@ $("#scatter").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.pre
 const scatterSize = new ResizeObserver(() => drawScatter());
 scatterSize.observe($("#scatter"));
 
+// One or two sentences that say what this customer's move means, before any chart.
+function gist(d, pt, m, ceil, diff, near) {
+  const p = d.projection, name = esc(d.customer.name), bill = pt.bill, now = `${name} pays <b>${m(p.old_total)}</b> a month today.`;
+  const then = near ? "On AI pricing they'd pay about the same." : `On AI pricing they'd pay about <b>${m(p.new_total)}</b>, ${m(Math.abs(diff))} ${diff < 0 ? "less" : "more"}.`;
+  const safe = `Even if their AI use spikes, the first full bill can't go above <b>${m(ceil)}</b>.`;
+  switch (d.status) {
+    case "scheduled": return `${now} Nothing changes until <b>${esc(pt.switch_date)}</b>, and you can cancel until then. ${safe}`;
+    case "switched": return pt.stage === "done" ? `${name} is on AI pricing. Their latest bill was <b>${m(bill.due)}</b>, against ${m(p.old_total)} on seat pricing.${bill.due > ceil ? ` The limit rises ${PREVIEW.cap_pct}% a month, so they reach the full price gradually.` : ""}`
+      : `${name} has switched${bill ? ` and paid <b>${m(bill.due)}</b> for seats` : ""}. AI usage joins the next bill, which can't go above <b>${m(ceil)}</b>.`;
+    case "failed": return `${name} switched, but their card was declined${bill ? ` for <b>${m(bill.due)}</b>` : ""}. Ask them for a new card.`;
+    case "phase_in": return `${now} AI pricing would jump to <b>${m(p.new_total)}</b>, past your limit. Glidepath gives <b>${d.phase_in.total_label}</b> in credits over ${plural(d.phase_in.cycles, "month")}, and the limit rises ${PREVIEW.cap_pct}% a month until they reach the full price.`;
+    case "no_usage": return `${now} You haven't shared any AI usage for them, so there's nothing to price yet.`;
+    case "excluded": return `${now} They're a key account, and your Customer Success team asked to leave them out.`;
+    case "stuck": return `${now} The jump is too big to phase in within 6 months, so they stay where they are.`;
+    case "canceled": return `${name} has cancelled.`;
+    default: return `${now} ${then} ${safe}`;
+  }
+}
 const fmtPoint = cid => PREVIEW.points.find(p => p.customer === cid) || {};
 async function selectCustomer(cid) {
   SELECTED = cid;
@@ -322,19 +383,22 @@ async function selectCustomer(cid) {
   const ceil = Math.round(p.old_total * (1 + PREVIEW.cap_pct / 100));
   const max = Math.max(p.old_total, p.new_total, ceil), pc = v => (v / max * 100).toFixed(2) + "%";
   const seat = Math.min(p.seat_part, ceil), use = Math.max(0, Math.min(p.new_total, ceil) - seat), over = Math.max(0, p.new_total - ceil);
-  const facts = [plural(c.seats, "seat"), c.history.length ? `about ${Math.round(p.avg_usage).toLocaleString("en-US")} AI tickets a month` : "no usage data yet"];
+  const pt = fmtPoint(cid), facts = [plural(c.seats, "seat")], brokeLimit = p.new_total > ceil;
   if (c.pct_off) facts.push(`${c.pct_off}% coupon`);
-  let h = `<button type="button" class="link" id="back">Back to ${PICKED.size ? "the plan" : "overview"}</button><div><h2>${esc(c.name)}</h2><p class="muted">${facts.join(", ")}</p></div>
-    <div class="bars">
-      <div><div class="k"><span>Old bill</span><strong>${m(p.old_total)}</strong></div><div class="bar"><i style="width:${pc(p.old_total)};background:var(--ink)"></i></div></div>
-      <div class="new"><div class="k"><span>New plan, ${signed(p.change_pct)}</span><strong>${m(p.new_total)}</strong></div>
-        <div class="bar"><i style="width:${pc(seat)};background:var(--blue)"></i><i style="width:${pc(use)};background:var(--blue-soft)"></i><i style="width:${pc(over)};background:var(--over)"></i></div>
-        <div class="tick" style="left:calc(${pc(ceil)} - 2px)"></div><div class="cap" style="left:${pc(ceil)}">Ceiling ${m(ceil)}</div></div>
+  if (c.history.length) facts.push(`${Math.round(p.avg_usage).toLocaleString("en-US")} AI tickets a month`);
+  const rate = cur === "eur" ? [2800, 900, 45] : [3000, 1000, 50], whole = v => m(v).replace(".00", ""), off = c.pct_off ? `, ${c.pct_off}% off` : "";
+  const diff = p.new_total - p.old_total, near = Math.abs(p.change_pct) < 2;
+  const bar = (label, total, parts) => `<div><div class="k"><span>${label}</span><strong>${m(total)}</strong></div><div class="bar">${parts}</div></div>`;
+  let h = `<button type="button" class="link" id="back">Back to ${PICKED.size ? "the plan" : "overview"}</button>
+    <div><h2>${esc(c.name)}</h2><p class="muted">${facts.join(", ")}</p></div><p class="gist">${gist(d, pt, m, ceil, diff, near)}</p>`;
+  const proof = !c.history.length ? "" : `<div class="bars">
+      ${bar(`Seat pricing <small>${plural(c.seats, "seat")} at ${whole(rate[0])}${off}</small>`, p.old_total, `<i style="width:${pc(p.old_total)};background:var(--ink)"></i>`)}
+      <div class="new">${bar(`AI pricing <small>${signed(p.change_pct)}</small>`, p.new_total, `<i style="width:${pc(seat)};background:var(--blue)"></i><i style="width:${pc(use)};background:var(--blue-soft)"></i><i style="width:${pc(over)};background:var(--over)"></i>`)}
+        <div class="tick" style="left:calc(${pc(ceil)} - 2px)"></div><div class="cap" style="left:${pc(ceil)}">First AI bill limit <b>${m(ceil)}</b></div></div>
+      <p class="keys"><span><i style="background:var(--blue)"></i>${plural(c.seats, "seat")} at ${whole(rate[1])}${off}<b>${m(p.seat_part)}</b></span><span><i style="background:var(--blue-soft)"></i>${Math.round(p.avg_usage).toLocaleString("en-US")} AI tickets at ${m(rate[2])}<b>${m(p.usage_part)}</b></span>${brokeLimit ? `<span><i style="background:var(--over)"></i>Over your ${PREVIEW.cap_pct}% limit<b>${m(over)}</b></span>` : ""}</p>
     </div>
-    <p class="small-text muted">Seats ${m(p.seat_part)}, AI usage ${m(p.usage_part)}</p>`;
-  const pt = fmtPoint(cid), rec = d.record && d.record.state !== "released" ? d.record : null, rate = cur === "eur" ? [2800, 900, 45] : [3000, 1000, 50];
-  if (c.history.length) h += `<div class="swap"><div class="${pt.stage === "switched" || pt.stage === "done" ? "was" : ""}"><h3>Old plan</h3><p>${plural(c.seats, "seat")} at ${m(rate[0])}</p></div>
-    <div><h3>New plan</h3><p>${plural(c.seats, "seat")} at ${m(rate[1])}<br>${m(rate[2])} per AI ticket</p></div></div>`;
+    <p class="cost"><span>Their tokens cost you<span class="sub">${tokens(pt.tokens)} a month</span></span><strong>${money(pt.ai_cost)}</strong></p>`;
+  const rec = d.record && d.record.state !== "released" ? d.record : null;
   if (rec) {
     const step = (on, title, text, ref) => `<li class="${on}"><b>${title}</b><span class="sub">${text}</span>${ref ? `<code>${esc(ref)}</code>` : ""}</li>`;
     const [b0, b1] = rec.bills, switched = rec.state === "switched", usageBill = rec.bills.find(b => b.tickets && b.status === "paid");
@@ -346,20 +410,19 @@ async function selectCustomer(cid) {
   const bills = d.record ? d.record.bills : [], act = (id, text, cls = "primary") => `<button type="button" class="btn ${cls}" id="${id}" ${WORKING ? "disabled" : ""}>${text}</button>`;
   if (d.status === "scheduled") h += `${act("undo", "Cancel this switch", "")}`;
   else if (d.status === "switched" || d.status === "failed") h += "";
-  else if (d.status === "canceled") h += `<p><strong>Cancelled.</strong></p>`;
-  else if (d.status === "excluded") h += `<p><strong>Won't schedule.</strong> Key account, excluded by Customer Success.</p>`;
-  else if (d.status === "no_usage") h += `<p><strong>Nothing to price yet.</strong> Import usage from your product logs before switching.</p>`;
-  else if (d.status === "stuck") h += `<p><strong>Won't schedule.</strong> The jump is too big for a 6-month phase-in.</p>`;
-  else if (d.status === "phase_in") h += `<p><strong>Over the ${PREVIEW.cap_pct}% limit.</strong> A ${d.phase_in.cycles}-month phase-in with ${d.phase_in.total_label} in credits keeps every bill under it.</p>${startPicker()}${act("one", "Phase in and migrate")}`;
+  else if (d.status === "canceled") h += "";
+  else if (["excluded", "no_usage", "stuck"].includes(d.status)) h += "";
+  else if (d.status === "phase_in") h += `${startPicker()}${act("one", "Phase in and migrate")}`;
   else h += startPicker() + act("one", "Schedule the switch");
+  h += proof;
   if (bills.length > 2) h += `<table><thead><tr><th>Billed</th><th class="num">AI tickets</th><th class="num">Paid</th></tr></thead><tbody>${bills.map(b =>
     `<tr><td>${esc(b.date)}</td><td class="num">${b.tickets.toLocaleString("en-US")}</td><td class="num">${b.status === "failed" ? "Declined" : m(b.due)}${b.credit ? `<span class="sub">${m(b.credit)} credit used</span>` : ""}${b.cut ? `<span class="sub">${m(b.cut)} cut to stay in limit</span>` : ""}</td></tr>`).join("")}</tbody></table>`;
   else if (!rec && d.forecast.length) h += `<table><thead><tr><th>Forecast bills</th><th class="num">Credit</th><th class="num">They pay</th></tr></thead><tbody>${d.forecast.map((b, i) =>
     `<tr><td>${i ? `Month ${i + 1}` : "Switch month"}<span class="sub">${i ? "Seats and AI usage" : "Seats only"}</span></td><td class="num">${b.credit ? m(-b.credit) : "–"}</td><td class="num"><b>${m(b.due)}</b>${b.cut ? `<span class="sub">${m(b.cut)} cut</span>` : ""}</td></tr>`).join("")}</tbody></table>`;
-  if (d.stripe_seat_preview !== undefined) h += d.stripe_seat_preview === d.engine_seat_part
-    ? `<p class="small-text muted">Stripe's invoice preview for the seats, ${d.stripe_seat_preview_label}, matches ours.</p>`
+  if (d.stripe_seat_preview !== undefined && c.history.length) h += d.stripe_seat_preview === d.engine_seat_part
+    ? `<p class="small-text muted">Checked with Stripe: its own preview of the seat charge is also ${d.stripe_seat_preview_label}.</p>`
     : `<p class="small-text bad">Stripe's invoice preview for the seats is ${d.stripe_seat_preview_label}, but ours is ${m(d.engine_seat_part)}.</p>`;
-  h += `<details><summary>Customer notice</summary><div class="notice">${esc(d.notice)}</div></details>`;
+  if (!["excluded", "no_usage", "stuck", "canceled"].includes(d.status)) h += `<details><summary>Customer notice</summary><div class="notice">${esc(d.notice)}</div></details>`;
   $("#detail").innerHTML = h;
   $("#back").onclick = () => { SELECTED = null; drawList(); drawScatter(); drawPlan(); };
   onStart(() => {});
@@ -546,6 +609,9 @@ $("#feed-all").onclick = e => {
     $("#reset").onclick = e => busy(e.target, async () => { await api("/api/reset", { method: "POST" }); location.href = "/"; });
   }
   renderRun("naive"); renderRun("glidepath"); renderBill();
-  if (new URLSearchParams(location.search).get("paid")) { show("charge"); toast("Platform fee paid"); } else loadMap();
+  if (new URLSearchParams(location.search).get("paid")) { show("charge"); toast("Platform fee paid"); } else {
+    PREVIEW = await api("/api/preview");
+    show(PREVIEW.points.some(p => p.stage !== "old") || PREVIEW.story.last_action ? "map" : "start"); // mid-demo reloads go back to the list
+  }
   pollLog(); setInterval(pollLog, 1500);
 })();

@@ -36,6 +36,10 @@ To reseed, delete `state.json` and run the seed again (old sandbox objects stay;
 
 The **15% ceiling is only an example**. Each company picks its own with `GLIDEPATH_CAP_PCT`.
 
+## The story the demo tells
+
+You are **Supportly**, a support desk company. Glidepath is the product you signed in to. The opening screen, **Your setup**, shows what you shared (customers, token usage, token cost), the price change you want, and a slider for what happens to your profit as AI use grows. Token figures are sample data: each customer's tickets take 40 to 80 thousand tokens, at `TOKEN_PRICE` in `glidepath/service.py`. They never affect what Stripe bills.
+
 ## The customer list
 
 You play **Supportly**, a support desk with 50 paying teams. The first screen lists all of them with seats, six months of AI tickets, today's bill, the new bill and the change.

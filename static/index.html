@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Glidepath: reprice without breaking a bill</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="/static/style.css?v=17">
+<link rel="stylesheet" href="/static/style.css?v=22">
 </head>
 <body>
 <header class="top">
@@ -14,25 +14,50 @@
     Glidepath
   </div>
   <nav id="beats" aria-label="Stages">
-    <button type="button" data-beat="map" aria-current="page">Customers</button>
+    <button type="button" data-beat="start" aria-current="page">Your setup</button>
+    <button type="button" data-beat="map">Customers</button>
     <button type="button" data-beat="guardrail">Guardrail</button>
     <button type="button" data-beat="crash">Crash test</button>
     <button type="button" data-beat="canary">Canary</button>
     <button type="button" data-beat="charge">The charge</button>
     <button type="button" data-beat="stripe">Built on Stripe</button>
   </nav>
-  <span id="mode" class="muted"></span>
+  <span class="me"><i aria-hidden="true">S</i><span><b>Supportly</b><span id="mode"></span></span></span>
   <button type="button" id="reset" class="btn small" hidden>Reset demo</button>
 </header>
 
 <main>
   <!-- CUSTOMERS -->
-  <div class="beat split" id="beat-map">
+  <div class="beat" id="beat-start">
+    <section class="role">
+      <h1>You run Supportly, and your AI is eating your profit</h1>
+      <p class="lede">Supportly sells a support desk at a flat price per seat. Its AI now answers tickets too, and you pay for every token. You've signed in to <b>Glidepath</b> to change your pricing without a surprise bill for anyone.</p>
+      <h2>What you've shared with Glidepath</h2>
+      <dl class="shared" id="shared"></dl>
+      <h2>The change you want to make</h2>
+      <div class="change">
+        <div><span class="sub">Today</span><strong>$30</strong> a seat</div>
+        <svg width="44" height="16" viewBox="0 0 44 16" aria-hidden="true"><path d="M0 8 H40 M33 2 L41 8 L33 14" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>
+        <div><span class="sub">AI pricing</span><strong>$10</strong> a seat, plus <strong>$0.50</strong> per AI ticket</div>
+      </div>
+      <div class="enter"><button type="button" class="btn primary" id="enter">See my 50 customers</button><span class="sub" id="rule"></span></div>
+    </section>
+    <section class="why" aria-labelledby="why-title">
+      <h2 id="why-title">More AI use sinks seat pricing and lifts AI pricing</h2>
+      <p>Your profit a month, after paying for tokens</p>
+      <div id="profit" aria-live="polite"></div>
+      <svg id="curve" role="img" aria-label="Monthly profit on each plan as AI usage grows"></svg>
+      <label class="grow" for="grow"><span>If customers use <b id="grow-x"></b> as much AI</span><input type="range" id="grow" min="0" max="20" value="10"></label>
+      <p class="fine" id="why-note"></p>
+    </section>
+  </div>
+
+  <div class="beat split" id="beat-map" hidden>
     <section class="pane">
       <div class="head">
         <div>
           <h1 id="map-title">Move your customers to AI pricing</h1>
-          <p class="muted">You run Supportly, a support desk with 50 paying teams. You're moving them from $30 a seat to $10 a seat plus $0.50 for each ticket your AI resolves. <span id="cap-note"></span></p>
+          <p class="muted">These are Supportly's customers, with the seats, AI tickets and token costs you shared. Move them from $30 a seat to $10 a seat plus $0.50 per AI ticket. <span id="cap-note"></span></p>
         </div>
         <div class="day"><p>Today is <strong id="today"></strong></p>
           <button type="button" class="btn" id="skip">Skip to billing day</button></div>
@@ -51,8 +76,8 @@
           <thead><tr>
             <th class="tick-col"><input type="checkbox" id="all" aria-label="Select everyone shown who can migrate"></th>
             <th data-sort="name"><button type="button">Customer</button></th>
-            <th data-sort="stage"><button type="button">Plan now</button></th>
             <th data-sort="avg_usage"><button type="button">AI tickets a month</button></th>
+            <th data-sort="ai_cost" class="num"><button type="button">Tokens cost you</button></th>
             <th data-sort="old_total" class="num"><button type="button">Old bill</button></th>
             <th data-sort="new_total" class="num"><button type="button">New bill</button></th>
             <th data-sort="change_pct" class="num"><button type="button">Change</button></th>
@@ -156,6 +181,6 @@
 </section>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="/static/app.js?v=17"></script>
+<script src="/static/app.js?v=22"></script>
 </body>
 </html>
