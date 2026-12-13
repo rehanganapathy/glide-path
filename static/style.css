@@ -87,6 +87,22 @@ summary { cursor: pointer; padding: 6px 0; font-weight: 500; }
 .seg { display: flex; }
 .seg button:first-child { border-radius: 4px 0 0 4px; }
 .seg button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+.seg button:not(:first-child) { border-left: 0; }
+.seg button:not(:first-child):not(:last-child) { border-radius: 0; }
+.start { display: grid; gap: 6px; font-weight: 500; }
+select { width: 100%; min-height: 48px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 4px; background: #fff; color: var(--ink); font: 500 16px/1.2 var(--text); }
+#schedule-view { list-style: none; padding: 0; }
+#schedule-view li { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 8px 28px; padding: 18px 0; border-top: 1px solid var(--line); }
+.when strong { font: 700 19px/1.3 var(--num); }
+.bill-day { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 12px 24px; align-items: center; }
+.bill-day p b { font: 700 17px/1.3 var(--num); }
+.lane-bar { position: relative; height: 26px; background: var(--panel); }
+.lane-bar i { display: block; height: 100%; background: var(--blue); }
+.lane-bar u { position: absolute; top: -5px; bottom: -5px; margin-left: -2px; border-left: 2px solid var(--ink); }
+.names { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 16px; }
+.names button { border: 0; background: none; padding: 6px 0; font: 500 15px/1.3 var(--text); color: var(--blue); cursor: pointer; }
+.names button:hover { text-decoration: underline; }
+.names small { color: var(--muted); font-weight: 400; }
 .sub { display: block; font-size: 13px; font-weight: 400; line-height: 1.35; color: var(--muted); white-space: normal; }
 #people { min-width: 860px; }
 #people td { vertical-align: middle; padding: 9px 14px 9px 0; }
@@ -232,6 +248,7 @@ body.checkout { display: grid; place-items: center; min-height: 100vh; padding: 
   .feed { grid-template-columns: minmax(0, 1fr) auto; }
   #log { grid-column: 1 / -1; grid-row: 2; height: 52px; }
   #log li span { width: auto; margin-right: 10px; }
+  #schedule-view li, .bill-day { grid-template-columns: minmax(0, 1fr); }
   .fall .cols { gap: 6px; inset: 0 8px; }
   .dots { grid-template-rows: repeat(3, 20px); grid-auto-columns: 20px; gap: 7px; }
   .dots i { border-width: 2px; }

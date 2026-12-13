@@ -53,6 +53,7 @@ async function loadMap() {
   $("#today").textContent = PREVIEW.today;
   if (!WORKING) $("#skip").textContent = "Skip to billing day, " + PREVIEW.next_billing_day.slice(0, 6);
   drawList(); drawScatter();
+  if (VIEW === "schedule") drawSchedule();
   return SELECTED ? selectCustomer(SELECTED) : drawPlan();
 }
 
@@ -111,12 +112,37 @@ $("#all").onchange = e => e.target.checked ? pickAll(shown()) : (shown().forEach
 $("#people tbody").onchange = e => { const id = e.target.dataset.pick; if (!id) return; e.target.checked ? PICKED.add(id) : PICKED.delete(id); pickChanged(); };
 $("#people tbody").onclick = e => {
   const go = e.target.closest("[data-go]"), row = e.target.closest("tr[data-c]");
-  if (go) return migrate([go.dataset.go], false);
+  if (go) { START = 1; return migrate([go.dataset.go], false); } // the row button means the next billing day
   if (row && !e.target.closest("input")) selectCustomer(row.dataset.c);
 };
-const view = chart => { $("#list-view").hidden = chart; $("#chart-view").hidden = !chart; $("#as-list").setAttribute("aria-pressed", !chart); $("#as-chart").setAttribute("aria-pressed", chart); drawScatter(); };
-$("#as-list").onclick = () => view(false);
-$("#as-chart").onclick = () => view(true);
+let VIEW = "list";
+function setView(v) {
+  VIEW = v;
+  $$("#views button").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === v));
+  ["list", "schedule", "chart"].forEach(k => ($(`#${k}-view`).hidden = k !== v));
+  $("#chips").style.visibility = v === "list" ? "" : "hidden"; // filters only apply to the list
+  if (v === "chart") drawScatter();
+  if (v === "schedule") drawSchedule();
+}
+$("#views").onclick = e => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); };
+
+const units = (c, cur) => money(Math.round(c / 100) * 100, cur).replace(".00", "");
+async function drawSchedule() {
+  const days = await api("/api/schedule"), top = Math.max(...days.map(d => Math.max(d.usd, d.old_usd)));
+  $("#schedule-view").innerHTML = days.map(d => {
+    const gap = d.usd - d.old_usd, n = d.switching.length;
+    return `<li><div class="when"><strong>${esc(d.date)}</strong><span class="sub">${n ? `${plural(n, "customer")} ${n === 1 ? "switches" : "switch"}` : "No one switches"}</span></div>
+      <div class="bill-day"><div class="lane-bar"><i style="width:${d.usd / top * 100}%"></i><u style="left:${d.old_usd / top * 100}%"></u></div>
+        <p><b>${units(d.usd, "usd")}</b> billed${d.eur ? `, plus ${units(d.eur, "eur")}` : ""}<span class="sub">${Math.abs(gap) < 100 ? "Same as the old plan" : `${units(Math.abs(gap), "usd")} ${gap < 0 ? "less" : "more"} than the old plan`}</span></p>
+        ${n ? `<div class="names">${d.switching.map(c => `<button type="button" data-open="${esc(c.customer)}">${esc(c.name)}${c.phased ? " <small>phased in</small>" : ""}</button>`).join("")}</div>` : ""}</div></li>`;
+  }).join("");
+}
+$("#schedule-view").onclick = e => { const b = e.target.closest("[data-open]"); if (b) selectCustomer(b.dataset.open); };
+
+// Which billing day the next migration starts on: 1 is the next one.
+let START = 1;
+const startPicker = () => `<label class="start" for="start">Switch on<select id="start">${PREVIEW.billing_days.slice(0, 4).map((d, i) => `<option value="${i + 1}" ${START === i + 1 ? "selected" : ""}>${esc(d)}${i ? "" : ", next billing day"}</option>`).join("")}</select></label>`;
+const onStart = again => { if ($("#start")) $("#start").onchange = e => { START = +e.target.value; again(); }; };
 
 // Runs a slow action while the list keeps refreshing, so rows change as Stripe confirms each one.
 async function working(label, fn) {
@@ -128,7 +154,7 @@ async function working(label, fn) {
   finally { clearInterval(tick); WORKING = false; skip.disabled = false; document.body.classList.remove("working"); await loadMap(); pollLog(); }
 }
 const migrate = (ids, canary) => working(`Scheduling ${plural(ids.length, "customer")}…`, async () => {
-  const r = await api("/api/migrate", { method: "POST", body: { customers: ids, canary } });
+  const r = await api("/api/migrate", { method: "POST", body: { customers: ids, canary, start: START } });
   ids.forEach(i => PICKED.delete(i));
   const missed = (r.not_scheduled || []).length;
   toast(missed ? `${plural(missed, "customer")} couldn't be scheduled. See the activity feed.` : `${plural(ids.length, "customer")} scheduled`, !!missed);
@@ -142,24 +168,26 @@ async function drawPlan() {
     const paused = PREVIEW.rollout === "paused";
     box.innerHTML = `<h2>${paused ? "Rollout paused" : waiting ? `${plural(waiting, "customer")} scheduled` : done ? `${plural(done, "customer")} migrated` : "Who moves first?"}</h2>
       ${paused ? `<p>${(PREVIEW.rollout_reason || "").startsWith("cancel") ? "Customers who went first started cancelling" : "A card was declined among the customers who went first"}, so Glidepath stopped. Everyone still waiting was released and stays on the old price.</p>`
-        : waiting ? `<p>Nobody's price changes until their switch date. Skip to billing day to see the invoices go out.</p>`
+        : waiting ? `<p>Nobody's price changes until their switch date. Skip to billing day to see the invoices go out.</p><button type="button" class="btn" id="see-schedule">See the schedule</button>`
         : !ready.length && !count("phase_in") ? `<p>Everyone who can move has moved. ${plural(count("blocked"), "customer")} can't yet${PREVIEW.points.some(p => p.status === "failed") ? ", and one card needs chasing" : ""}.</p>`
         : `<p class="muted">Migrate one customer from the list, or tick several to see what the move does to your revenue and to their bills.</p>`}
       ${ready.length ? `<button type="button" class="btn ${waiting ? "" : "primary"}" id="pick-ready">Select the ${ready.length} who are ready</button>` : ""}
       <dl class="sums"><div><dt>Dollar revenue today</dt><dd>${whole(PREVIEW.usd_mrr_old)}<small> a month</small></dd></div>
       <div><dt>If everyone moved</dt><dd>${whole(PREVIEW.usd_mrr_new)}<small> a month</small></dd></div></dl>`;
+    if ($("#see-schedule")) $("#see-schedule").onclick = () => setView("schedule");
     if ($("#pick-ready")) $("#pick-ready").onclick = () => pickAll(ready);
     return;
   }
-  const r = PLAN = await api("/api/plan", { method: "POST", body: { customers: ids, canary: CANARY } });
+  const r = PLAN = await api("/api/plan", { method: "POST", body: { customers: ids, canary: CANARY, start: START } });
   if (SELECTED || ids.length !== PICKED.size) return; // the selection moved on while this was loading
   const n = r.customers, first = r.going_first < n, tooFew = n <= 3, round = m => money(Math.round(m / 100) * 100, "").replace(".00", "");
   const row = (label, note, values) => `<div><dt>${label}${note ? `<span class="sub">${note}</span>` : ""}</dt><dd>${values.join("<br>")}</dd></div>`;
   const each = (k, extra = () => "") => r.money.filter(m => m[k]).map(m => `${SYM[m.currency]}${round(m[k])}${extra(m)}`);
   box.innerHTML = `<h2>${plural(n, "customer")} selected</h2>
-    <button type="button" class="btn primary" id="migrate-all" ${WORKING ? "disabled" : ""}>Migrate ${plural(n, "customer")}</button>
+    ${startPicker()}
+    <button type="button" class="btn primary" id="migrate-all" ${WORKING ? "disabled" : ""}>Schedule ${plural(n, "customer")}</button>
     <label class="check ${tooFew ? "off" : ""}"><input type="checkbox" id="canary" ${CANARY && !tooFew ? "checked" : ""} ${tooFew ? "disabled" : ""}>
-      <span><b>Send ${tooFew ? "a few" : "3"} first</b><span class="sub">${tooFew ? "Needs at least 4 customers." : first ? `${r.going_first} switch on ${esc(r.switch_date)}. The other ${n - r.going_first} follow two months later, only if those ${r.going_first} pay and stay.` : `Off: all ${n} switch on ${esc(r.switch_date)}.`}</span></span></label>
+      <span><b>Send ${tooFew ? "a few" : "3"} first</b><span class="sub">${tooFew ? "Needs at least 4 customers." : first ? `${r.going_first} switch on ${esc(r.switch_date)}. The other ${n - r.going_first} follow on ${esc(r.rest_date)}, only if those ${r.going_first} pay and stay.` : `Off: all ${n} switch on ${esc(r.switch_date)}.`}</span></span></label>
     <dl class="sums">
       ${row("They pay today, a month", "", each("old"))}
       ${row("On the new plan, a month", "", each("new", m => ` <small>${signed(Math.round(m.change_pct))}</small>`))}
@@ -170,6 +198,7 @@ async function drawPlan() {
       ${row("Glidepath's fee", "$299, plus $0.50 each once they move", [money(r.fee)])}
     </dl>
     <button type="button" class="link" id="clear">Clear selection</button>`;
+  onStart(drawPlan);
   $("#canary").onchange = e => { CANARY = e.target.checked; drawPlan(); };
   $("#migrate-all").onclick = () => migrate(ids, CANARY && !tooFew);
   $("#clear").onclick = () => { PICKED.clear(); pickChanged(); };
@@ -214,6 +243,7 @@ $("#scatter").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.pre
 const scatterSize = new ResizeObserver(() => drawScatter());
 scatterSize.observe($("#scatter"));
 
+const fmtPoint = cid => PREVIEW.points.find(p => p.customer === cid) || {};
 async function selectCustomer(cid) {
   SELECTED = cid;
   drawScatter();
@@ -235,15 +265,15 @@ async function selectCustomer(cid) {
     </div>
     <p class="small-text muted">Seats ${m(p.seat_part)}, AI usage ${m(p.usage_part)}</p>`;
   const bills = d.record ? d.record.bills : [], act = (id, text, cls = "primary") => `<button type="button" class="btn ${cls}" id="${id}" ${WORKING ? "disabled" : ""}>${text}</button>`;
-  if (d.status === "scheduled") h += `<p><strong>Scheduled.</strong> Stays on the old price until the switch.</p>${act("undo", "Cancel this switch", "")}`;
+  if (d.status === "scheduled") h += `<p><strong>Switches on ${esc(fmtPoint(cid).switch_date)}.</strong> Stays on the old price until then.</p>${act("undo", "Cancel this switch", "")}`;
   else if (d.status === "switched") h += `<p><strong>Migrated to the new plan.</strong></p>`;
   else if (d.status === "failed") h += `<p class="bad">The card was declined on the first new bill.</p>`;
   else if (d.status === "canceled") h += `<p><strong>Cancelled.</strong></p>`;
   else if (d.status === "excluded") h += `<p><strong>Won't schedule.</strong> Key account, excluded by Customer Success.</p>`;
   else if (d.status === "no_usage") h += `<p><strong>Nothing to price yet.</strong> Import usage from your product logs before switching.</p>`;
   else if (d.status === "stuck") h += `<p><strong>Won't schedule.</strong> The jump is too big for a 6-month phase-in.</p>`;
-  else if (d.status === "phase_in") h += `<p><strong>Over the ${PREVIEW.cap_pct}% limit.</strong> A ${d.phase_in.cycles}-month phase-in with ${d.phase_in.total_label} in credits keeps every bill under it.</p>${act("one", "Phase in and migrate")}`;
-  else h += act("one", "Migrate at next renewal");
+  else if (d.status === "phase_in") h += `<p><strong>Over the ${PREVIEW.cap_pct}% limit.</strong> A ${d.phase_in.cycles}-month phase-in with ${d.phase_in.total_label} in credits keeps every bill under it.</p>${startPicker()}${act("one", "Phase in and migrate")}`;
+  else h += startPicker() + act("one", "Schedule the switch");
   if (bills.length) h += `<table><thead><tr><th>Billed</th><th class="num">AI tickets</th><th class="num">Paid</th></tr></thead><tbody>${bills.map(b =>
     `<tr><td>${esc(b.date)}</td><td class="num">${b.tickets.toLocaleString("en-US")}</td><td class="num">${b.status === "failed" ? "Declined" : m(b.due)}${b.credit ? `<span class="sub">${m(b.credit)} credit used</span>` : ""}${b.cut ? `<span class="sub">${m(b.cut)} cut to stay in limit</span>` : ""}</td></tr>`).join("")}</tbody></table>`;
   else if (d.forecast.length) h += `<table><thead><tr><th>Forecast bills</th><th class="num">Credit</th><th class="num">They pay</th></tr></thead><tbody>${d.forecast.map((b, i) =>
@@ -254,6 +284,7 @@ async function selectCustomer(cid) {
   h += `<details><summary>Customer notice</summary><div class="notice">${esc(d.notice)}</div></details>`;
   $("#detail").innerHTML = h;
   $("#back").onclick = () => { SELECTED = null; drawList(); drawScatter(); drawPlan(); };
+  onStart(() => {});
   if ($("#one")) $("#one").onclick = () => migrate([cid], false);
   if ($("#undo")) $("#undo").onclick = () => working("Cancelling…", async () => { await api(`/api/customers/${encodeURIComponent(cid)}/cancel`, { method: "POST" }); toast(`${c.name} stays on the old price`); });
 }

@@ -193,7 +193,35 @@ class Glidepath:
     def next_billing_day(self) -> int:
         return min(s["next_renewal"] for s in self.store["customers"].values())
 
-    def plan(self, ids: list[str], canary: bool = True) -> dict:
+    def billing_days(self, n: int = 6) -> list[int]:
+        first = {"current_period_end": self.next_billing_day()}
+        return [self.gw.nth_renewal(first, i) for i in range(1, n + 1)]
+
+    def schedule(self) -> list[dict]:
+        """The coming billing days: who switches on each, and what everyone should be billed."""
+        days = self.billing_days()
+        out = [{"date": fmt_date(d), "switching": [], "usd": 0, "eur": 0, "old_usd": 0, "old_eur": 0} for d in days]
+        for snap in self.store["customers"].values():
+            p, cur, rec = self._projection(snap), snap["currency"], self._record_for_sub(snap["sub_id"])
+            state = rec["state"] if rec else "released"
+            if state == "canceled":
+                continue
+            bills = E.forecast(RATES[cur], snap["seats"], p.avg_usage, snap["pct_off"], self.cap_pct,
+                               self._phase(p), months=24)
+            since = len(rec["post_switch_invoices"]) if state == "switched" else 0
+            for i, day in enumerate(days):
+                due = p.old_total
+                if state == "switched" or (state == "scheduled" and day >= rec["switch_at"] - DAY):
+                    if state == "scheduled" and since == 0:
+                        out[i]["switching"].append({"customer": snap["id"], "name": snap["name"], "currency": cur,
+                                                    "old": p.old_total, "new": p.new_total,
+                                                    "phased": bool(rec["phase_in"])})
+                    due, since = bills[min(since, 23)]["due"], since + 1
+                out[i][cur] += due
+                out[i]["old_" + cur] += p.old_total
+        return out
+
+    def plan(self, ids: list[str], canary: bool = True, start: int = 1) -> dict:
         """Everything that follows from migrating these customers together."""
         rows, skipped = [], []
         for cid in ids:
@@ -224,7 +252,8 @@ class Glidepath:
                 "worst": {"name": worst[0]["name"], "pct": round(
                     (worst[3][1]["due"] / worst[1].old_total - 1) * 100, 1)} if worst else None,
                 "cap_pct": self.cap_pct, "going_first": going_first,
-                "switch_date": fmt_date(self.next_billing_day()),
+                "switch_date": fmt_date(self.billing_days(start)[-1]),
+                "rest_date": fmt_date(self.billing_days(start + 2)[-1]),
                 "fee": PLATFORM_FEE + PER_SUBSCRIBER * len(rows)}
 
     def preview(self) -> dict:
@@ -252,7 +281,7 @@ class Glidepath:
                 totals["new"] += p.new_total
         return {"cap_pct": self.cap_pct, "points": points, "counts": counts,
                 "usd_mrr_old": totals["old"], "usd_mrr_new": totals["new"],
-                "today": fmt_date(self.today()), "next_billing_day": fmt_date(self.next_billing_day()),
+                "today": fmt_date(self.today()), "billing_days": [fmt_date(d) for d in self.billing_days()], "next_billing_day": fmt_date(self.next_billing_day()),
                 "rollout": (self.store["migration"] or {}).get("status"),
                 "rollout_reason": (self.store["migration"] or {}).get("reason")}
 
@@ -362,18 +391,22 @@ class Glidepath:
         # 5% of the whole subscriber base, drawn from the customers safe to move first
         return min(eligible, E.cohort_size(len(self.store["customers"]), self.canary.cohort_pct))
 
-    def migrate(self, ids: list[str], canary: bool = True) -> dict:
-        """Migrate the chosen customers: phase-ins included, a few first if ``canary``."""
+    def migrate(self, ids: list[str], canary: bool = True, start: int = 1) -> dict:
+        """Schedule the chosen customers: phase-ins included, a few first if ``canary``.
+
+        ``start`` picks the billing day: 1 is the next one.
+        """
+        begin = self.billing_days(start)[-1] - DAY
         snaps = [self.store["customers"][i] for i in ids]
         ready = [s for s in snaps if self._status(s, self._projection(s)) in ("ready", "phase_in")]
         if not ready:
             raise Refused("None of these customers can be migrated yet")
         if canary and len(ready) > self._cohort_size(len(ready)):
-            return self.start_rollout(ready)
+            return self.start_rollout(ready, not_before=begin)
 
         def one(snap):
             try:
-                self.schedule_customer(snap["id"], accept_phase_in=True)
+                self.schedule_customer(snap["id"], accept_phase_in=True, not_before=begin)
             except Exception as e:  # one bad customer mustn't stop the others
                 self.store.log("error", f"{snap['name']} was not scheduled: {e}", customer=snap["id"])
                 return snap["name"]
@@ -392,7 +425,7 @@ class Glidepath:
             self.gw.void_credit_grant(g["id"])
         rec["grants"], rec["state"] = [], "released"
 
-    def start_rollout(self, chosen: list[dict] | None = None) -> dict:
+    def start_rollout(self, chosen: list[dict] | None = None, not_before: int | None = None) -> dict:
         """Canary rollout of the chosen customers, or of everyone who can move without a phase-in."""
         st = self.store
         if st["migration"] and st["migration"]["status"] == "running":
@@ -424,7 +457,7 @@ class Glidepath:
                "skipped": skipped, "eligible": len(eligible)}
         st["migration"] = mig
         latest = 0
-        for rec in self._parallel(lambda x: self._schedule(*x, self._phase(x[1]), "cohort", quiet=True), cohort):
+        for rec in self._parallel(lambda x: self._schedule(*x, self._phase(x[1]), "cohort", not_before, quiet=True), cohort):
             mig["cohort"].append(rec["sub_id"])
             latest = max(latest, rec["switch_at"])
 

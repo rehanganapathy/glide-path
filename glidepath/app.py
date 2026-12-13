@@ -99,6 +99,13 @@ def healthz():
     return {"ok": True, "mode": MODE}
 
 
+def start_day(body: dict) -> int:
+    n = body.get("start", 1)
+    if not isinstance(n, int) or not 1 <= n <= 4:
+        raise HTTPException(400, "start must be one of the next 4 billing days")
+    return n
+
+
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
@@ -146,12 +153,17 @@ def cancel_switch(cid: str):
 
 @app.post("/api/plan")
 def plan(body: dict = Body(...)):
-    return gp().plan(known(body), canary=bool(body.get("canary", True)))
+    return gp().plan(known(body), canary=bool(body.get("canary", True)), start=start_day(body))
 
 
 @app.post("/api/migrate")
 def migrate(body: dict = Body(...)):
-    return run(gp().migrate, known(body), canary=bool(body.get("canary", True)))
+    return run(gp().migrate, known(body), canary=bool(body.get("canary", True)), start=start_day(body))
+
+
+@app.get("/api/schedule")
+def schedule_view():
+    return gp().schedule()
 
 
 @app.post("/api/billing-day")
