@@ -67,8 +67,8 @@ def test_crash_test_naive_fails_glidepath_passes(gp):
 def test_canary_pauses_on_payment_failure(gp):
     st = gp.start_rollout()
     assert len(st["cohort"]) == 3
-    assert {c["name"] for c in st["cohort_detail"]} == {"Canary Support Co", "Canary Desk Ltd",
-                                                        "Canary Cards Inc"}
+    assert {c["name"] for c in st["cohort_detail"]} == {"Brightline Support", "Juno Desk",
+                                                        "Mosaic Cards"}
     assert len(st["rest"]) > 30
     st = gp.canary_advance()
     assert st["status"] == "paused"

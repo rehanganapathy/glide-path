@@ -13,7 +13,7 @@
 }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
-body { margin: 0; background: #fff; color: var(--ink); font: 400 16px/1.5 var(--text); padding-bottom: 132px; }
+body { margin: 0; background: #fff; color: var(--ink); font: 400 16px/1.5 var(--text); padding-bottom: 100px; }
 h1, h2, h3, p, dl, dd, ol, ul, blockquote { margin: 0; }
 h1 { font: 700 clamp(26px, 2.5vw, 34px)/1.15 var(--num); letter-spacing: -.01em; text-wrap: balance; }
 h2 { font: 700 20px/1.3 var(--num); }
@@ -73,6 +73,45 @@ nav button:focus-visible { outline-offset: -3px; }
 .new .cap { position: absolute; bottom: 0; font-size: 14px; white-space: nowrap; transform: translateX(-100%); padding-right: 8px; }
 .notice { white-space: pre-wrap; font-size: 15px; background: var(--panel); padding: 14px 16px; margin-top: 8px; }
 summary { cursor: pointer; padding: 6px 0; font-weight: 500; }
+
+/* where everyone is */
+.s-old { background: #c3ccd2; }
+.s-scheduled { background: var(--blue-soft); }
+.s-switched { background: var(--blue); }
+.s-done { background: var(--ink); }
+.flow { display: flex; height: 14px; }
+.flow i { flex: 0 1 0; transition: flex-grow .7s ease; }
+#stages ol { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 12px; }
+#stages button { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; align-items: center; gap: 0 14px; width: 100%; height: 100%; padding: 12px 8px 12px 0; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--ink); font: 400 16px/1.4 var(--text); text-align: left; cursor: pointer; }
+#stages button:hover { border-color: var(--edge); }
+#stages [aria-pressed=true] { border-color: var(--ink); }
+#stages .top-line { order: 1; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+#stages .top-line i { width: 12px; height: 12px; }
+#stages strong { font: 700 34px/1.1 var(--num); }
+#stages .sub { order: 2; grid-column: 1 / -1; margin-top: 4px; }
+#stages .none strong { color: #8a949b; }
+.did, .how, .journey { list-style: none; padding: 0; display: grid; gap: 12px; }
+.did li, .journey li { position: relative; padding-left: 30px; }
+.did li::before, .journey li::before { content: ""; position: absolute; left: 2px; top: 5px; width: 13px; height: 7px; border: solid var(--blue); border-width: 0 0 3px 3px; transform: rotate(-45deg); }
+.did .no::before, .journey .no::before { width: 14px; height: 14px; top: 5px; border: 0; transform: none; background: linear-gradient(45deg, transparent 42%, var(--over) 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, var(--over) 42% 58%, transparent 58%); }
+.did .no { color: var(--over); font-weight: 500; }
+.did .same::before { height: 0; top: 11px; border-width: 0 0 3px; border-color: var(--edge); transform: none; }
+.did .same { color: var(--muted); }
+.journey .todo::before { width: 12px; height: 12px; top: 5px; border: 2px solid var(--edge); border-radius: 50%; transform: none; }
+.journey .todo { color: var(--muted); }
+.journey code { display: block; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.how { counter-reset: n; }
+.how li { counter-increment: n; position: relative; padding-left: 34px; }
+.how li::before { content: counter(n); position: absolute; left: 0; font: 700 19px/1.3 var(--num); }
+.next { background: var(--panel); padding: 16px 18px 18px; display: grid; gap: 8px; }
+.next .btn { margin-top: 4px; }
+.swap { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.swap > div { background: var(--panel); padding: 12px 14px; font-size: 15px; }
+.swap h3 { font-size: 16px; }
+.swap .was { color: var(--muted); }
+.swap .was p { text-decoration: line-through; }
+.plan { font-weight: 500; white-space: nowrap; }
+.new-plan { color: var(--blue); font-weight: 600; }
 
 /* customers */
 .day { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
@@ -214,7 +253,7 @@ blockquote { border-top: 1px solid var(--line); padding: 36px 0 12px; font: 700 
 /* feed */
 .feed { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-template-columns: 190px minmax(0, 1fr) auto; gap: 4px 28px; align-items: start; background: var(--panel); border-top: 1px solid var(--line); padding: 12px var(--gutter) 14px; }
 .feed h2 { font: 500 15px/1.6 var(--text); color: var(--muted); }
-#log { list-style: none; padding: 0; height: 78px; overflow: hidden; font-size: 15px; color: var(--muted); }
+#log { list-style: none; padding: 0; height: 52px; overflow: hidden; font-size: 15px; color: var(--muted); }
 #log li { padding: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #log li:first-child { font: 400 16px/1.6 var(--num); color: var(--ink); }
 #log li.k-pause:first-child, #log li.k-error { color: var(--over); font-weight: 700; }
@@ -223,7 +262,7 @@ blockquote { border-top: 1px solid var(--line); padding: 36px 0 12px; font: 700 
 .feed.open #log { height: 46vh; overflow-y: auto; }
 .feed.open #log li { white-space: normal; padding: 4px 0; }
 
-.toast { position: fixed; z-index: 9; bottom: 148px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 12px 20px; border-radius: 4px; max-width: min(640px, calc(100vw - 32px)); }
+.toast { position: fixed; z-index: 9; bottom: 110px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 12px 20px; border-radius: 4px; max-width: min(640px, calc(100vw - 32px)); }
 .toast.err { background: var(--over); }
 
 /* simulated checkout page, rendered by app.py */
@@ -234,13 +273,14 @@ body.checkout { display: grid; place-items: center; min-height: 100vh; padding: 
 .checkout-card .btn { width: 100%; margin-top: 8px; }
 
 @media (min-width: 1081px) { /* the plan stays in view while the list scrolls */
-  #detail { position: sticky; top: 0; align-self: start; max-height: calc(100vh - 124px); overflow-y: auto; }
+  #detail { position: sticky; top: 0; align-self: start; max-height: calc(100vh - 80px); overflow-y: auto; }
 }
 @media (max-width: 1080px) {
   .split { grid-template-columns: minmax(0, 1fr); }
   .detail { border-left: 0; border-top: 1px solid var(--line); padding-left: var(--gutter); }
 }
 @media (max-width: 760px) {
+  #stages ol { grid-template-columns: 1fr 1fr; gap: 0 16px; }
   .top { gap: 0 16px; }
   .brand { flex: 1 1 auto; }
   nav { order: 9; flex-basis: 100%; gap: 22px; }

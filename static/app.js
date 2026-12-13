@@ -43,19 +43,34 @@ const MOVABLE = ["ready", "phase_in"];
 const FILTERS = [["all", "All", () => true], ["ready", "Ready", p => p.status === "ready"],
   ["phase_in", "Needs a phase-in", p => p.status === "phase_in"],
   ["blocked", "Can't move yet", p => ["no_usage", "excluded", "stuck"].includes(p.status)],
-  ["scheduled", "Scheduled", p => p.status === "scheduled"],
-  ["done", "Migrated", p => ["switched", "failed"].includes(p.status)]];
+  ["old", "", p => p.stage === "old"], ["scheduled", "", p => p.stage === "scheduled"],
+  ["switched", "", p => p.stage === "switched"], ["done", "", p => p.stage === "done"]];
+// Every customer is in exactly one of these, and moves left to right.
+const STAGES = [["old", "Old plan", "Paying $30 a seat"],
+  ["scheduled", "Scheduled", "Switch date set in Stripe. Price hasn't changed."],
+  ["switched", "Switched", "On the new plan. First bill is for seats only."],
+  ["done", "Done", "Paid a full bill with AI usage"]];
+const sums = o => Object.entries(o).map(([cur, v]) => units(v, cur)).join(" and ") || "$0";
 let PICKED = new Set(), FILTER = "all", SORT = ["", 1], CANARY = true, PLAN = null, WORKING = false;
 
 async function loadMap() {
   PREVIEW = await api("/api/preview");
   PREVIEW.points.forEach(p => { if (!MOVABLE.includes(p.status)) PICKED.delete(p.customer); });
   $("#today").textContent = PREVIEW.today;
+  $("#cap-note").textContent = `The ${PREVIEW.cap_pct}% limit on bill rises is an example; you choose your own.`;
   if (!WORKING) $("#skip").textContent = "Skip to billing day, " + PREVIEW.next_billing_day.slice(0, 6);
-  drawList(); drawScatter();
+  drawStages(); drawList(); drawScatter();
   if (VIEW === "schedule") drawSchedule();
   return SELECTED ? selectCustomer(SELECTED) : drawPlan();
 }
+
+function drawStages() {
+  const pts = PREVIEW.points, n = k => pts.filter(p => p.stage === k).length, failed = pts.filter(p => p.status === "failed").length;
+  $("#stages").innerHTML = `<div class="flow" aria-hidden="true">${STAGES.map(([k]) => `<i class="s-${k}" style="flex-grow:${n(k)}"></i>`).join("")}</div>
+    <ol>${STAGES.map(([k, name, text]) => `<li><button type="button" data-f="${k}" aria-pressed="${FILTER === k}" class="${n(k) ? "" : "none"}">
+      <span class="top-line"><i class="s-${k}"></i>${name}</span><strong>${n(k)}</strong><span class="sub">${text}</span>${k === "switched" && failed ? `<span class="sub bad">${plural(failed, "card")} declined</span>` : ""}</button></li>`).join("")}</ol>`;
+}
+$("#stages").onclick = e => { const b = e.target.closest("[data-f]"); if (b) { FILTER = FILTER === b.dataset.f ? "all" : b.dataset.f; setView("list"); drawStages(); drawList(); } };
 
 function shown() {
   const rows = PREVIEW.points.filter(FILTERS.find(f => f[0] === FILTER)[2]), [key, dir] = SORT;
@@ -70,9 +85,11 @@ function migrationCell(p) {
   switch (p.status) {
     case "ready": return btn("Migrate") + (p.released ? sub("Released, still on the old price") : "");
     case "phase_in": return btn("Phase in") + sub(`${plural(p.phase.cycles, "month")}, ${m(p.phase.credit)} in credits`);
-    case "scheduled": return `<b class="st wait">Switches ${esc(p.switch_date)}</b>` + sub("Old price until then");
+    case "scheduled": return `<b class="st wait">Switches ${esc(p.switch_date)}</b>` + sub("Still on the old price");
     case "failed": return `<b class="st bad">Payment failed</b>` + sub(`${m(b.due)} due ${esc(b.date)}`);
-    case "switched": return `<b class="st ok">Migrated</b>` + (b ? sub(`Paid ${m(b.due)}${b.cut ? `, capped from ${m(b.due + b.cut)}` : ""}`) : "");
+    case "switched": return p.stage === "done"
+      ? `<b class="st ok">Paid ${m(b.due)}</b>` + sub(b.cut ? `Would have been ${m(b.due + b.cut)}` : `Seats and ${b.tickets.toLocaleString("en-US")} AI tickets`)
+      : `<b class="st ok">${b ? `Paid ${m(b.due)}` : "Switched"}</b>` + sub("Switched. Seats only so far.");
     case "canceled": return `<b class="st">Cancelled</b>`;
     case "no_usage": return `<b class="st off">No usage data</b>` + sub("Nothing to price yet");
     case "excluded": return `<b class="st off">Key account</b>` + sub("Customer Success said wait");
@@ -80,18 +97,19 @@ function migrationCell(p) {
   }
 }
 function drawList() {
-  $("#chips").innerHTML = FILTERS.map(([k, label, fn]) => `<button type="button" data-f="${k}" aria-pressed="${k === FILTER}">${label} <b>${PREVIEW.points.filter(fn).length}</b></button>`).join("");
+  $("#chips").innerHTML = FILTERS.filter(f => f[1]).map(([k, label, fn]) => `<button type="button" data-f="${k}" aria-pressed="${k === FILTER}">${label} <b>${PREVIEW.points.filter(fn).length}</b></button>`).join("");
   const rows = shown();
   $("#people tbody").innerHTML = rows.map(p => {
     const top = Math.max(...p.history, 1), can = MOVABLE.includes(p.status), id = esc(p.customer);
-    const tags = [p.currency === "eur" && "Pays in euros", p.pct_off && `${p.pct_off}% coupon`].filter(Boolean).join(", ");
+    const isNew = p.stage === "switched" || p.stage === "done";
+    const tags = [plural(p.seats, "seat"), p.currency === "eur" && "Pays in euros", p.pct_off && `${p.pct_off}% coupon`].filter(Boolean).join(", ");
     const usage = p.history.length ? `<div class="use"><span class="spark" role="img" aria-label="Last ${p.history.length} months: ${p.history.join(", ")}">${p.history.map(v => `<i style="height:${Math.max(8, v / top * 100)}%"></i>`).join("")}</span>
       <span><b>${Math.round(p.avg_usage).toLocaleString("en-US")}</b><span class="sub">${Math.round(p.avg_usage / p.seats)} per seat</span></span></div>` : `<span class="sub">None recorded</span>`;
     const price = p.history.length;
     return `<tr data-c="${id}" class="${p.customer === SELECTED ? "sel" : ""}">
       <td class="tick-col"><input type="checkbox" data-pick="${id}" ${PICKED.has(p.customer) ? "checked" : ""} ${can ? "" : "disabled"} aria-label="Select ${esc(p.name)}"></td>
       <td><button type="button" class="who" data-open="${id}">${esc(p.name)}</button>${tags ? `<span class="sub">${tags}</span>` : ""}</td>
-      <td class="num">${p.seats}</td><td>${usage}</td><td class="num">${esc(p.old_label)}</td>
+      <td><b class="plan ${isNew ? "new-plan" : ""}">${isNew ? "AI pricing" : "Per seat"}</b></td><td>${usage}</td><td class="num">${esc(p.old_label)}</td>
       <td class="num">${price ? esc(p.new_label) : "–"}</td>
       <td class="num ${price && p.change_pct > PREVIEW.cap_pct ? "bad" : ""}">${price ? signed(Math.round(p.change_pct)) : "–"}</td>
       <td class="mig">${migrationCell(p)}</td></tr>`;
@@ -103,7 +121,7 @@ function drawList() {
 function pickChanged() { SELECTED = null; drawList(); drawScatter(); drawPlan(); }
 const pickAll = list => { list.filter(p => MOVABLE.includes(p.status)).forEach(p => PICKED.add(p.customer)); pickChanged(); };
 
-$("#chips").onclick = e => { const b = e.target.closest("[data-f]"); if (b) { FILTER = b.dataset.f; drawList(); } };
+$("#chips").onclick = e => { const b = e.target.closest("[data-f]"); if (b) { FILTER = b.dataset.f; drawStages(); drawList(); } };
 $("#people thead").onclick = e => {
   const th = e.target.closest("th[data-sort]"); if (!th) return;
   const k = th.dataset.sort; SORT = [k, SORT[0] === k ? -SORT[1] : k === "name" ? 1 : -1]; drawList();
@@ -123,6 +141,7 @@ function setView(v) {
   $("#chips").style.visibility = v === "list" ? "" : "hidden"; // filters only apply to the list
   if (v === "chart") drawScatter();
   if (v === "schedule") drawSchedule();
+  if (!SELECTED) drawPlan();
 }
 $("#views").onclick = e => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); };
 
@@ -161,21 +180,70 @@ const migrate = (ids, canary) => working(`Scheduling ${plural(ids.length, "custo
 });
 $("#skip").onclick = () => working("Running billing day…", async () => { await api("/api/billing-day", { method: "POST" }); });
 
+// Says what the last action did, then offers the one thing to do next.
+function overview() {
+  const pts = PREVIEW.points, st = PREVIEW.story, all = k => pts.filter(p => p.stage === k);
+  const movable = pts.filter(p => MOVABLE.includes(p.status)), waiting = all("scheduled"), failed = pts.filter(p => p.status === "failed");
+  const li = (kind, text) => `<li class="${kind}">${text}</li>`, names = a => a.length > 2 ? `${a.length} customers` : a.map(esc).join(" and ");
+  const nextDay = PREVIEW.next_billing_day, due = waiting.filter(p => p.switch_date === nextDay).length;
+  const next = (text, id, label) => `<div class="next"><h3>Next</h3><p>${text}</p><button type="button" class="btn primary" id="${id}">${label}</button></div>`;
+  const skip = text => next(text, "next", `Skip to ${nextDay}`);
+  const goOn = () => {
+    if (PREVIEW.rollout === "paused" && !waiting.length && movable.length) return next(`The ${movable.length} others are safe on the old price. Select them to try again with a different first group.`, "pick-ready", `Select ${plural(movable.length, "customer")}`);
+    if (due) return skip(`${plural(due, "customer")} ${due === 1 ? "switches" : "switch"} and ${due === 1 ? "gets" : "get"} a first bill.`);
+    if (all("switched").some(p => p.status !== "failed")) return skip("The customers who switched get their first bill with AI usage. Glidepath checks each one against the limit before Stripe charges it.");
+    if (waiting.length) return skip("A normal month passes. More customers switch after it.");
+    return movable.length ? next(`${plural(movable.length, "customer")} can still move.`, "pick-ready", `Select ${plural(movable.length, "customer")}`) : "";
+  };
+
+  if (st.last_action === "schedule" && waiting.length) {
+    const days = [...new Set(waiting.map(p => p.switch_date))].map(d => [d, waiting.filter(p => p.switch_date === d).length]).sort((a, b) => new Date(a[0]) - new Date(b[0]));
+    const phased = waiting.filter(p => p.phase), run = PREVIEW.rollout === "running" && days.length > 1;
+    return `<h2>${plural(waiting.length, "switch", "switches")} scheduled</h2><ul class="did">
+      ${li("yes", `Each customer has a switch date in Stripe`)}
+      ${days.map(([d, n], i) => li("yes", `<b>${esc(d)}:</b> ${plural(n, "customer")} ${n === 1 ? "switches" : "switch"}${run && i ? ", only if the first group pays" : ""}`)).join("")}
+      ${phased.length ? li("yes", `${plural(phased.length, "customer")} got credits so their bill rises gradually`) : ""}
+      ${li("same", "Nobody has been charged, and no price has changed yet")}</ul>${goOn()}
+      <button type="button" class="link" id="see-schedule">See every switch date</button>`;
+  }
+  if (st.last_action === "billing") {
+    const finished = !movable.length && !waiting.length && !all("switched").some(p => p.status !== "failed");
+    const blocked = pts.filter(p => ["no_usage", "excluded", "stuck"].includes(p.status)).length, steps = [];
+    if (st.switched.length) {
+      steps.push(li("yes", `${names(st.switched)} moved from $30 a seat to $10 a seat plus $0.50 per AI ticket`));
+      if (st.switch_paid) steps.push(li("yes", `${st.switch_paid === st.switched.length ? "All" : st.switch_paid} paid their first bill, ${sums(st.switch_total)} for seats`));
+    }
+    if (st.usage_paid) steps.push(li("yes", `${plural(st.usage_paid, "customer")} paid ${sums(st.usage_total)}, including ${st.tickets.toLocaleString("en-US")} AI tickets`));
+    if (st.credited) steps.push(li("yes", `${plural(st.credited, "customer")} used ${sums(st.credit_total)} of phase-in credits`));
+    if (st.usage_paid) steps.push(li("yes", st.capped ? `${plural(st.capped, "bill")} would have broken the limit, so Glidepath cut ${sums(st.cut_total)} before Stripe charged` : `Every bill was checked against the limit before Stripe charged it`));
+    if (st.failed.length) steps.push(li("no", `${names(st.failed)}: card declined`));
+    if (st.paused_now) steps.push(li("no", `Glidepath stopped the rollout and released ${plural(st.released, "customer")} before their price changed`));
+    if (!finished && st.unchanged) steps.push(li("same", `${plural(st.unchanged, "other customer")} renewed on the old plan as usual`));
+    if (finished) return `<h2>Migration complete</h2><ul class="did">
+      ${li("yes", `<b>${plural(st.done, "customer")}</b> on AI pricing and paying for it`)}
+      ${li("yes", `They used to pay ${sums(st.done_old)} a month. Their latest bills came to ${sums(st.done_new)}.`)}
+      ${st.over_limit ? li("no", `${plural(st.over_limit, "bill")} went over the limit`) : li("yes", "No bill went over its limit")}
+      ${failed.length ? li("no", `${names(failed.map(p => p.name))} switched, but the card was declined. Chase this one.`) : ""}
+      ${blocked ? li("same", `${plural(blocked, "customer")} stayed on the old plan: key accounts, or no usage data to price`) : ""}</ul>
+      <h3>On ${esc(st.day)}</h3><ul class="did">${steps.filter(x => !x.includes("declined")).join("")}</ul>`;
+    return `<h2>${st.paused_now ? "Glidepath hit the brakes" : `${esc(st.day)}: bills are out`}</h2><ul class="did">${steps.join("")}</ul>${goOn()}`;
+  }
+  const ready = pts.filter(p => p.status === "ready").length;
+  return `<h2>How a migration goes</h2><ol class="how">
+      <li><b>Pick customers.</b> You see the effect on revenue and on every bill first.</li>
+      <li><b>Schedule.</b> Stripe gets a switch date for each one. Nothing changes yet.</li>
+      <li><b>Switch.</b> On billing day the new price starts. Three customers go first, as a safety check.</li>
+      <li><b>First AI bill.</b> A month later usage is billed, never more than your limit above the old bill (${PREVIEW.cap_pct}% in this example).</li></ol>
+    ${ready ? next(`${ready} customers are ready now, and ${pts.filter(p => p.status === "phase_in").length} more with credits to soften the rise.`, "pick-ready", "Select everyone who can move") : ""}`;
+}
+
 async function drawPlan() {
-  const box = $("#detail"), ids = [...PICKED], count = k => PREVIEW.points.filter(FILTERS.find(f => f[0] === k)[2]).length;
+  const box = $("#detail"), ids = [...PICKED];
   if (!ids.length) {
-    const ready = PREVIEW.points.filter(p => p.status === "ready"), waiting = count("scheduled"), done = count("done");
-    const paused = PREVIEW.rollout === "paused";
-    box.innerHTML = `<h2>${paused ? "Rollout paused" : waiting ? `${plural(waiting, "customer")} scheduled` : done ? `${plural(done, "customer")} migrated` : "Who moves first?"}</h2>
-      ${paused ? `<p>${(PREVIEW.rollout_reason || "").startsWith("cancel") ? "Customers who went first started cancelling" : "A card was declined among the customers who went first"}, so Glidepath stopped. Everyone still waiting was released and stays on the old price.</p>`
-        : waiting ? `<p>Nobody's price changes until their switch date. Skip to billing day to see the invoices go out.</p><button type="button" class="btn" id="see-schedule">See the schedule</button>`
-        : !ready.length && !count("phase_in") ? `<p>Everyone who can move has moved. ${plural(count("blocked"), "customer")} can't yet${PREVIEW.points.some(p => p.status === "failed") ? ", and one card needs chasing" : ""}.</p>`
-        : `<p class="muted">Migrate one customer from the list, or tick several to see what the move does to your revenue and to their bills.</p>`}
-      ${ready.length ? `<button type="button" class="btn ${waiting ? "" : "primary"}" id="pick-ready">Select the ${ready.length} who are ready</button>` : ""}
-      <dl class="sums"><div><dt>Dollar revenue today</dt><dd>${whole(PREVIEW.usd_mrr_old)}<small> a month</small></dd></div>
-      <div><dt>If everyone moved</dt><dd>${whole(PREVIEW.usd_mrr_new)}<small> a month</small></dd></div></dl>`;
+    box.innerHTML = overview();
+    if ($("#next")) $("#next").onclick = () => $("#skip").click();
     if ($("#see-schedule")) $("#see-schedule").onclick = () => setView("schedule");
-    if ($("#pick-ready")) $("#pick-ready").onclick = () => pickAll(ready);
+    if ($("#pick-ready")) $("#pick-ready").onclick = () => pickAll(PREVIEW.points);
     return;
   }
   const r = PLAN = await api("/api/plan", { method: "POST", body: { customers: ids, canary: CANARY, start: START } });
@@ -193,7 +261,7 @@ async function drawPlan() {
       ${row("On the new plan, a month", "", each("new", m => ` <small>${signed(Math.round(m.change_pct))}</small>`))}
       ${row("First bill after the switch", "Seats only. AI usage is billed a month later, so plan for the dip.", each("first_run"))}
       ${r.phased ? row("Second bill, with usage", "After phase-in credits", each("second_run")) + row("Credits you give", `To phase in ${plural(r.phased, "customer")}`, each("credits")) : ""}
-      ${row("Biggest rise for anyone", `${esc(r.worst.name)}, first bill with usage. The limit is ${r.cap_pct}%.`, [signed(r.worst.pct)])}
+      ${row("Biggest rise for anyone", `${esc(r.worst.name)}, first bill with usage. The example limit is ${r.cap_pct}%.`, [signed(r.worst.pct)])}
       ${row("Bills that go up", "", [`${r.up} of ${n}`])}
       ${row("Glidepath's fee", "$299, plus $0.50 each once they move", [money(r.fee)])}
     </dl>
@@ -258,25 +326,35 @@ async function selectCustomer(cid) {
   if (c.pct_off) facts.push(`${c.pct_off}% coupon`);
   let h = `<button type="button" class="link" id="back">Back to ${PICKED.size ? "the plan" : "overview"}</button><div><h2>${esc(c.name)}</h2><p class="muted">${facts.join(", ")}</p></div>
     <div class="bars">
-      <div><div class="k"><span>Bill today</span><strong>${m(p.old_total)}</strong></div><div class="bar"><i style="width:${pc(p.old_total)};background:var(--ink)"></i></div></div>
+      <div><div class="k"><span>Old bill</span><strong>${m(p.old_total)}</strong></div><div class="bar"><i style="width:${pc(p.old_total)};background:var(--ink)"></i></div></div>
       <div class="new"><div class="k"><span>New plan, ${signed(p.change_pct)}</span><strong>${m(p.new_total)}</strong></div>
         <div class="bar"><i style="width:${pc(seat)};background:var(--blue)"></i><i style="width:${pc(use)};background:var(--blue-soft)"></i><i style="width:${pc(over)};background:var(--over)"></i></div>
         <div class="tick" style="left:calc(${pc(ceil)} - 2px)"></div><div class="cap" style="left:${pc(ceil)}">Ceiling ${m(ceil)}</div></div>
     </div>
     <p class="small-text muted">Seats ${m(p.seat_part)}, AI usage ${m(p.usage_part)}</p>`;
+  const pt = fmtPoint(cid), rec = d.record && d.record.state !== "released" ? d.record : null, rate = cur === "eur" ? [2800, 900, 45] : [3000, 1000, 50];
+  if (c.history.length) h += `<div class="swap"><div class="${pt.stage === "switched" || pt.stage === "done" ? "was" : ""}"><h3>Old plan</h3><p>${plural(c.seats, "seat")} at ${m(rate[0])}</p></div>
+    <div><h3>New plan</h3><p>${plural(c.seats, "seat")} at ${m(rate[1])}<br>${m(rate[2])} per AI ticket</p></div></div>`;
+  if (rec) {
+    const step = (on, title, text, ref) => `<li class="${on}"><b>${title}</b><span class="sub">${text}</span>${ref ? `<code>${esc(ref)}</code>` : ""}</li>`;
+    const [b0, b1] = rec.bills, switched = rec.state === "switched", usageBill = rec.bills.find(b => b.tickets && b.status === "paid");
+    h += `<ol class="journey">${step("yes", "Scheduled in Stripe", `Switch set for ${esc(pt.switch_date)}`, rec.schedule_id)}
+      ${step(switched ? "yes" : "todo", switched ? "Switched to the new plan" : "Switch to the new plan", switched ? `On ${esc(b0 ? b0.date : pt.switch_date)}` : `On ${esc(pt.switch_date)}`, switched ? rec.sub_id : "")}
+      ${step(b0 ? (b0.status === "paid" ? "yes" : "no") : "todo", b0 && b0.status !== "paid" ? "Card declined" : "First bill, seats only", b0 ? `${m(b0.due)} ${b0.status === "paid" ? "paid" : "still owed"}` : `${m(d.forecast[0].due)} expected`, b0 && b0.invoice)}
+      ${step(usageBill ? "yes" : "todo", "First bill with AI usage", b1 && usageBill ? `${m(usageBill.due)} paid for ${usageBill.tickets.toLocaleString("en-US")} tickets and seats. The limit was ${m(ceil)}.` : `About ${m(d.forecast[1].due)}. Can't go over ${m(ceil)}.`, usageBill && usageBill.invoice)}</ol>`;
+  }
   const bills = d.record ? d.record.bills : [], act = (id, text, cls = "primary") => `<button type="button" class="btn ${cls}" id="${id}" ${WORKING ? "disabled" : ""}>${text}</button>`;
-  if (d.status === "scheduled") h += `<p><strong>Switches on ${esc(fmtPoint(cid).switch_date)}.</strong> Stays on the old price until then.</p>${act("undo", "Cancel this switch", "")}`;
-  else if (d.status === "switched") h += `<p><strong>Migrated to the new plan.</strong></p>`;
-  else if (d.status === "failed") h += `<p class="bad">The card was declined on the first new bill.</p>`;
+  if (d.status === "scheduled") h += `${act("undo", "Cancel this switch", "")}`;
+  else if (d.status === "switched" || d.status === "failed") h += "";
   else if (d.status === "canceled") h += `<p><strong>Cancelled.</strong></p>`;
   else if (d.status === "excluded") h += `<p><strong>Won't schedule.</strong> Key account, excluded by Customer Success.</p>`;
   else if (d.status === "no_usage") h += `<p><strong>Nothing to price yet.</strong> Import usage from your product logs before switching.</p>`;
   else if (d.status === "stuck") h += `<p><strong>Won't schedule.</strong> The jump is too big for a 6-month phase-in.</p>`;
   else if (d.status === "phase_in") h += `<p><strong>Over the ${PREVIEW.cap_pct}% limit.</strong> A ${d.phase_in.cycles}-month phase-in with ${d.phase_in.total_label} in credits keeps every bill under it.</p>${startPicker()}${act("one", "Phase in and migrate")}`;
   else h += startPicker() + act("one", "Schedule the switch");
-  if (bills.length) h += `<table><thead><tr><th>Billed</th><th class="num">AI tickets</th><th class="num">Paid</th></tr></thead><tbody>${bills.map(b =>
+  if (bills.length > 2) h += `<table><thead><tr><th>Billed</th><th class="num">AI tickets</th><th class="num">Paid</th></tr></thead><tbody>${bills.map(b =>
     `<tr><td>${esc(b.date)}</td><td class="num">${b.tickets.toLocaleString("en-US")}</td><td class="num">${b.status === "failed" ? "Declined" : m(b.due)}${b.credit ? `<span class="sub">${m(b.credit)} credit used</span>` : ""}${b.cut ? `<span class="sub">${m(b.cut)} cut to stay in limit</span>` : ""}</td></tr>`).join("")}</tbody></table>`;
-  else if (d.forecast.length) h += `<table><thead><tr><th>Forecast bills</th><th class="num">Credit</th><th class="num">They pay</th></tr></thead><tbody>${d.forecast.map((b, i) =>
+  else if (!rec && d.forecast.length) h += `<table><thead><tr><th>Forecast bills</th><th class="num">Credit</th><th class="num">They pay</th></tr></thead><tbody>${d.forecast.map((b, i) =>
     `<tr><td>${i ? `Month ${i + 1}` : "Switch month"}<span class="sub">${i ? "Seats and AI usage" : "Seats only"}</span></td><td class="num">${b.credit ? m(-b.credit) : "–"}</td><td class="num"><b>${m(b.due)}</b>${b.cut ? `<span class="sub">${m(b.cut)} cut</span>` : ""}</td></tr>`).join("")}</tbody></table>`;
   if (d.stripe_seat_preview !== undefined) h += d.stripe_seat_preview === d.engine_seat_part
     ? `<p class="small-text muted">Stripe's invoice preview for the seats, ${d.stripe_seat_preview_label}, matches ours.</p>`

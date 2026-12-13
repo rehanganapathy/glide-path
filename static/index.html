@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Glidepath: reprice without breaking a bill</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="/static/style.css?v=11">
+<link rel="stylesheet" href="/static/style.css?v=17">
 </head>
 <body>
 <header class="top">
@@ -32,11 +32,12 @@
       <div class="head">
         <div>
           <h1 id="map-title">Move your customers to AI pricing</h1>
-          <p class="muted">You run Supportly, a support desk with 50 paying teams. You're moving them from $30 a seat to $10 a seat plus $0.50 for each ticket your AI resolves.</p>
+          <p class="muted">You run Supportly, a support desk with 50 paying teams. You're moving them from $30 a seat to $10 a seat plus $0.50 for each ticket your AI resolves. <span id="cap-note"></span></p>
         </div>
         <div class="day"><p>Today is <strong id="today"></strong></p>
           <button type="button" class="btn" id="skip">Skip to billing day</button></div>
       </div>
+      <section class="track-all" id="stages" aria-label="Where your customers are"></section>
       <div class="bar-row">
         <div class="chips" id="chips" role="group" aria-label="Filter customers"></div>
         <div class="seg" id="views" role="group" aria-label="View">
@@ -50,12 +51,12 @@
           <thead><tr>
             <th class="tick-col"><input type="checkbox" id="all" aria-label="Select everyone shown who can migrate"></th>
             <th data-sort="name"><button type="button">Customer</button></th>
-            <th data-sort="seats" class="num"><button type="button">Seats</button></th>
+            <th data-sort="stage"><button type="button">Plan now</button></th>
             <th data-sort="avg_usage"><button type="button">AI tickets a month</button></th>
-            <th data-sort="old_total" class="num"><button type="button">Bill today</button></th>
+            <th data-sort="old_total" class="num"><button type="button">Old bill</button></th>
             <th data-sort="new_total" class="num"><button type="button">New bill</button></th>
             <th data-sort="change_pct" class="num"><button type="button">Change</button></th>
-            <th>Migration</th>
+            <th>What's happening</th>
           </tr></thead>
           <tbody></tbody>
         </table>
@@ -78,7 +79,7 @@
   <div class="beat pane" id="beat-guardrail" hidden>
     <div class="head"><div>
       <h1 id="g-title">A promise the software can't break</h1>
-      <p class="muted">Northwind's projected bill is over the ceiling, so it needs a phase-in. The check then runs again on the real draft invoice, before Stripe finalizes it.</p>
+      <p class="muted">Northwind's projected bill is over the ceiling, so it needs a phase-in. The 15% ceiling is an example; each company sets its own. The check then runs again on the real draft invoice, before Stripe finalizes it.</p>
     </div></div>
     <ol class="steps" id="g-steps">
       <li><button type="button" class="btn" data-g="schedule">Schedule with phase-in</button><span>Credits cover three cycles</span></li>
@@ -155,6 +156,6 @@
 </section>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="/static/app.js?v=11"></script>
+<script src="/static/app.js?v=17"></script>
 </body>
 </html>

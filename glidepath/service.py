@@ -137,9 +137,9 @@ class Glidepath:
                              key_account=(i in (2, 13, 29)), clock_role=f"group{i // 3}"))
         todo.append(dict(name="Northwind Helpdesk", currency="usd", seats=10,
                          history=[700, 740, 780, 760, 790, 790], clock_role="guardrail", role="guardrail"))
-        for name, hist in (("Canary Support Co", [90, 110, 100]),
-                           ("Canary Desk Ltd", [140, 120, 130]),
-                           ("Canary Cards Inc", [60, 70, 65])):
+        for name, hist in (("Brightline Support", [90, 110, 100]),
+                           ("Juno Desk", [140, 120, 130]),
+                           ("Mosaic Cards", [60, 70, 65])):
             todo.append(dict(name=name, currency="usd", seats=6, history=hist, clock_role="canary", role="canary"))
         for snap in self._parallel(lambda c: self.add_customer(**c), todo):
             st["customers"][snap["id"]] = snap
@@ -185,6 +185,43 @@ class Glidepath:
         if p.bucket == "breaks_guardrail":
             return "phase_in" if self._phase(p) else "stuck"
         return "ready"
+
+    def _stage(self, snap: dict) -> str:
+        """One of four places a customer can be: old, scheduled, switched (seats billed), done (AI usage paid)."""
+        rec = self._record_for_sub(snap["sub_id"])
+        if not rec or rec["state"] in ("released", "canceled"):
+            return "old"
+        if rec["state"] == "scheduled":
+            return "scheduled"
+        return "done" if any(b["tickets"] and b["status"] == "paid" for b in rec["bills"]) else "switched"
+
+    def story(self) -> dict:
+        """What the last action did, in numbers, so the page can say it plainly."""
+        day, mig = self.store.data.get("last_day"), self.store["migration"] or {}
+        recs = [r for r in self.store["records"].values() if r["group"] != "crash"]
+        billed = [(r, i, b) for r in recs for i, b in enumerate(r["bills"]) if b["date"] == day]
+        paid = [x for x in billed if x[2]["status"] == "paid"]
+
+        def total(rows, key):
+            return {c: t for c in RATES if (t := sum(x[2][key] for x in rows if x[0]["currency"] == c))}
+        usage = [x for x in paid if x[2]["tickets"]]
+        finished = [r for r in recs if any(b["tickets"] and b["status"] == "paid" for b in r["bills"])]
+        return {"last_action": self.store.data.get("last_action"), "day": day,
+                "switched": [r["name"] for r, i, _ in billed if i == 0],
+                "switch_paid": sum(1 for x in paid if x[1] == 0), "switch_total": total([x for x in paid if x[1] == 0], "due"),
+                "failed": [r["name"] for r, _, b in billed if b["status"] == "failed"],
+                "usage_paid": len(usage), "first_usage": sum(1 for x in usage if x[1] == 1),
+                "tickets": sum(x[2]["tickets"] for x in usage), "usage_total": total(usage, "due"),
+                "capped": sum(1 for x in billed if x[2]["cut"]), "cut_total": total(billed, "cut"),
+                "credited": sum(1 for x in billed if x[2]["credit"]), "credit_total": total(billed, "credit"),
+                "unchanged": len(self.store["customers"]) - len(billed),
+                "paused_now": bool(day) and mig.get("paused_day") == day, "released": mig.get("released", 0),
+                "over_limit": sum(1 for r in recs for b in r["bills"]
+                                  if b["due"] > self.store["adjusted_invoices"].get(b["invoice"], {}).get("ceiling", math.inf)),
+                "done": len(finished),
+                "done_old": {c: t for c in RATES if (t := sum(r["baseline"] for r in finished if r["currency"] == c))},
+                "done_new": {c: t for c in RATES if (t := sum([b for b in r["bills"] if b["status"] == "paid"][-1]["due"]
+                                                             for r in finished if r["currency"] == c))}}
 
     def today(self) -> int:
         """The demo's date: the clock that's furthest behind."""
@@ -268,7 +305,7 @@ class Glidepath:
                   "no_usage_data": not snap["history"], "state": rec["state"] if rec else None,
                   "old_label": E.money(p.old_total, snap["currency"]),
                   "new_label": E.money(p.new_total, snap["currency"]), **p.as_dict(),
-                  "history": snap["history"], "pct_off": snap["pct_off"], "status": self._status(snap, p),
+                  "history": snap["history"], "pct_off": snap["pct_off"], "status": self._status(snap, p), "stage": self._stage(snap),
                   "released": bool(rec and rec["state"] == "released"),
                   "switch_date": fmt_date(rec["switch_at"]) if rec else None,
                   "bill": rec["bills"][-1] if rec and rec["bills"] else None}
@@ -282,7 +319,7 @@ class Glidepath:
         return {"cap_pct": self.cap_pct, "points": points, "counts": counts,
                 "usd_mrr_old": totals["old"], "usd_mrr_new": totals["new"],
                 "today": fmt_date(self.today()), "billing_days": [fmt_date(d) for d in self.billing_days()], "next_billing_day": fmt_date(self.next_billing_day()),
-                "rollout": (self.store["migration"] or {}).get("status"),
+                "story": self.story(), "rollout": (self.store["migration"] or {}).get("status"),
                 "rollout_reason": (self.store["migration"] or {}).get("reason")}
 
     def customer_detail(self, cid: str, verify: bool = True) -> dict:
@@ -401,6 +438,7 @@ class Glidepath:
         ready = [s for s in snaps if self._status(s, self._projection(s)) in ("ready", "phase_in")]
         if not ready:
             raise Refused("None of these customers can be migrated yet")
+        self.store["last_action"] = "schedule"
         if canary and len(ready) > self._cohort_size(len(ready)):
             return self.start_rollout(ready, not_before=begin)
 
@@ -494,6 +532,7 @@ class Glidepath:
         if not mig or mig["status"] == "paused":
             return
         mig["status"] = "paused"
+        mig["paused_day"] = fmt_date(self.next_billing_day())
         mig["reason"] = reason
         waiting = [r for r in self.store["records"].values()
                    if r["group"] in ("cohort", "rest") and r["state"] == "scheduled"]
@@ -597,7 +636,8 @@ class Glidepath:
         bill = {"invoice": inv["id"], "date": fmt_date(inv["created"]), "status": status, "due": inv["amount_due"],
                 "credit": inv["credits_applied"], "cut": cut,
                 "tickets": sum(ln["quantity"] or 0 for ln in inv["lines"] if ln["price"] in metered)}
-        rec["bills"] = [b for b in rec["bills"] if b["invoice"] != inv["id"]] + [bill]
+        at = next((i for i, b in enumerate(rec["bills"]) if b["invoice"] == inv["id"]), len(rec["bills"]))
+        rec["bills"][at:at + 1] = [bill]  # Stripe can retry an old bill after newer ones exist
         if status == "paid" and rec["group"] != "crash":
             self.store.log("paid", f"{rec['name']} paid {E.money(bill['due'], rec['currency'])} "
                                    f"(old plan: {E.money(rec['baseline'], rec['currency'])})", customer=rec["customer"])
@@ -694,6 +734,11 @@ class Glidepath:
             raise Refused("No active subscriptions on that clock")
         if self._drafts(active):  # an earlier run stopped here, waiting on webhooks: finish that one
             t = self.gw.clock_time(clock)
+        elif clock_role and all(s["current_period_end"] > self.store["customers"][s["customer"]]["next_renewal"]
+                                for s in active):
+            # an earlier run gave up waiting but Stripe finished the renewal: catch up, don't skip a month
+            t = max(self.gw.clock_time(clock) - 2 * 3600,
+                    min(self.store["customers"][s["customer"]]["next_renewal"] for s in active))
         else:
             t = min(s["current_period_end"] for s in active)
             self.gw.advance_clock(clock, t + 300)
@@ -729,6 +774,7 @@ class Glidepath:
         # advancing a clock is mostly waiting, so on live Stripe do them all at once
         roles = sorted({s["clock_role"] for s in due})
         self._parallel(self.advance_to_next_renewal, roles, workers=1 if self.gw.workers == 1 else len(roles))
+        self.store["last_action"], self.store["last_day"] = "billing", fmt_date(day)
         self.store.log("month", f"Billing day {fmt_date(day)}: invoices are out")
         return self.preview()
 

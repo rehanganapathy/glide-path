@@ -34,15 +34,20 @@ The seed creates 2 meters, 7 prices, a 20% coupon, 18 test clocks and 50 custome
 
 To reseed, delete `state.json` and run the seed again (old sandbox objects stay; clean them in the Dashboard if you like).
 
+The **15% ceiling is only an example**. Each company picks its own with `GLIDEPATH_CAP_PCT`.
+
 ## The customer list
 
 You play **Supportly**, a support desk with 50 paying teams. The first screen lists all of them with seats, six months of AI tickets, today's bill, the new bill and the change.
 
 1. **Migrate** (or **Phase in**) one team from its row, or tick several. The panel works out the whole move: revenue before and after, the seats-only dip in the first month, credits given, the biggest rise anyone sees, and Glidepath's fee.
-2. **Send 3 first** is on by default. The rest wait until those three have paid their first usage bill.
-3. **Skip to billing day** brings in a month of each migrated team's own usage, then sends the invoices. Rows update as Stripe confirms each one.
+2. **Switch on** picks which of the next four billing days the move starts. The **Schedule** view then shows each coming billing day: who switches, what everyone should be billed, and how that compares with the old plan. Open a customer to cancel their switch.
+3. **Send 3 first** is on by default. The rest wait until those three have paid their first usage bill.
+4. **Skip to billing day** brings in a month of each migrated team's own usage, then sends the invoices. Rows update as Stripe confirms each one.
 
 In the demo data one of the first three has a card that declines, so the rollout pauses and everyone waiting is released. Select them again and migrate: the second run goes through.
+
+The four numbers at the top (Old plan, Scheduled, Switched, Done) always add up to 50: each customer is in exactly one. After every action the side panel lists what happened and offers the next step, and clicking a customer shows their own journey with its Stripe ids.
 
 **Built on Stripe** lists the 12 Stripe features in use, with a count of the calls made.
 
@@ -79,7 +84,8 @@ Engine unit tests, an end-to-end run of all five beats in the simulator, and off
 
 ## Known gaps
 
-* The live adapter passes its offline tests but has **not yet run against a real sandbox**. `scripts/check_live.py` covers the open questions, chiefly whether meter events and credit grants follow a test clock's time, which Stripe's docs don't say.
+* Run against a real sandbox: `check_live.py`, the guardrail, crash test, canary and Checkout beats, and scheduling and switching 44 customers from the list. **Not yet confirmed there:** a billing day with usage for the whole list at once.
+* Stripe's test clocks can be slow. Switching 44 customers took about 2 minutes, the crash test 8 minutes, and one clock took over 10. If a step times out, press the button again: it carries on from where Stripe got to. Rehearse in the simulator and record the long live steps.
 * The ceiling compounds from the original bill (`baseline × 1.15^k`), so after several quiet cycles one spike can raise a bill by much more than 15% over the previous one.
 * Annual plans are left out of the crash test: a test clock advances at most two billing periods of the shortest subscription, so monthly and annual can't share a clock cheaply.
 * Shadow metering and Stripe App packaging are pitch items, not built.
