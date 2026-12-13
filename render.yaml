@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: glidepath
+    runtime: docker
+    plan: starter
+    numInstances: 1
+    healthCheckPath: /healthz
+    disk:
+      name: glidepath-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: GLIDEPATH_MODE
+        value: live
+      - key: GLIDEPATH_STATE
+        value: /data/state.json
+      - key: GLIDEPATH_AUTO_SEED
+        value: "1"
+      - key: GLIDEPATH_CAP_PCT
+        value: "15"
+      - key: GLIDEPATH_NOTICE_DAYS
+        value: "0"
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false

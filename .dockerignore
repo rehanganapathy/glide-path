@@ -1,0 +1,13 @@
+.venv/
+.git/
+.env
+.env.*
+!.env.example
+state.json
+state.json.*
+static.bak/
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/
+.DS_Store

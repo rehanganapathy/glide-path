@@ -1,0 +1,9 @@
+state.json
+state.json.tmp
+__pycache__/
+.pytest_cache/
+.env
+state.json.partial
+.venv/
+static.bak/
+.DS_Store

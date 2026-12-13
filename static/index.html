@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glidepath: reprice without breaking a bill</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="/static/style.css?v=10">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg width="34" height="20" viewBox="0 0 34 20" aria-hidden="true"><path d="M1 2 L23 17" stroke="var(--ink)" stroke-width="2.5" fill="none"/><path d="M21 17.5 H34" stroke="var(--over)" stroke-width="5" fill="none"/></svg>
+    Glidepath
+  </div>
+  <nav id="beats" aria-label="Stages">
+    <button type="button" data-beat="map" aria-current="page">Customers</button>
+    <button type="button" data-beat="guardrail">Guardrail</button>
+    <button type="button" data-beat="crash">Crash test</button>
+    <button type="button" data-beat="canary">Canary</button>
+    <button type="button" data-beat="charge">The charge</button>
+    <button type="button" data-beat="stripe">Built on Stripe</button>
+  </nav>
+  <span id="mode" class="muted"></span>
+  <button type="button" id="reset" class="btn small" hidden>Reset demo</button>
+</header>
+
+<main>
+  <!-- CUSTOMERS -->
+  <div class="beat split" id="beat-map">
+    <section class="pane">
+      <div class="head">
+        <div>
+          <h1 id="map-title">Move your customers to AI pricing</h1>
+          <p class="muted">You run Supportly, a support desk with 50 paying teams. You're moving them from $30 a seat to $10 a seat plus $0.50 for each ticket your AI resolves.</p>
+        </div>
+        <div class="day"><p>Today is <strong id="today"></strong></p>
+          <button type="button" class="btn" id="skip">Skip to billing day</button></div>
+      </div>
+      <div class="bar-row">
+        <div class="chips" id="chips" role="group" aria-label="Filter customers"></div>
+        <div class="seg" role="group" aria-label="View">
+          <button type="button" id="as-list" aria-pressed="true">List</button>
+          <button type="button" id="as-chart" aria-pressed="false">Chart</button>
+        </div>
+      </div>
+      <div class="scroll" id="list-view">
+        <table id="people">
+          <thead><tr>
+            <th class="tick-col"><input type="checkbox" id="all" aria-label="Select everyone shown who can migrate"></th>
+            <th data-sort="name"><button type="button">Customer</button></th>
+            <th data-sort="seats" class="num"><button type="button">Seats</button></th>
+            <th data-sort="avg_usage"><button type="button">AI tickets a month</button></th>
+            <th data-sort="old_total" class="num"><button type="button">Bill today</button></th>
+            <th data-sort="new_total" class="num"><button type="button">New bill</button></th>
+            <th data-sort="change_pct" class="num"><button type="button">Change</button></th>
+            <th>Migration</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div id="chart-view" hidden>
+        <svg id="scatter" role="group" aria-label="Monthly bill today against projected change on the new plan"></svg>
+        <p class="legend">
+          <span><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="var(--blue)"/></svg>Within the limit</span>
+          <span><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="var(--over)"/></svg>Over the limit, needs a phase-in</span>
+          <span><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="#fff" stroke="var(--blue)" stroke-width="2"/></svg>Key account, excluded</span>
+          <span><svg width="16" height="16" aria-hidden="true"><path d="M8 1 L15 8 L8 15 L1 8 Z" fill="#fff" stroke="var(--blue)" stroke-width="2"/></svg>No usage data yet</span>
+        </p>
+      </div>
+    </section>
+    <aside class="detail" id="detail" aria-label="Migration plan" aria-live="polite"></aside>
+  </div>
+
+  <!-- GUARDRAIL -->
+  <div class="beat pane" id="beat-guardrail" hidden>
+    <div class="head"><div>
+      <h1 id="g-title">A promise the software can't break</h1>
+      <p class="muted">Northwind's projected bill is over the ceiling, so it needs a phase-in. The check then runs again on the real draft invoice, before Stripe finalizes it.</p>
+    </div></div>
+    <ol class="steps" id="g-steps">
+      <li><button type="button" class="btn" data-g="schedule">Schedule with phase-in</button><span>Credits cover three cycles</span></li>
+      <li><button type="button" class="btn" data-g="advance">Advance clock to the switch</button><span>Seats bill on the new plan</span></li>
+      <li><button type="button" class="btn" data-g="spike">Spike usage to 1,200 tickets</button><span>Usage the preview never saw</span></li>
+      <li><button type="button" class="btn" data-g="advance">Advance to renewal</button><span>Stripe sends <code>invoice.created</code></span></li>
+    </ol>
+    <div id="g-math"></div>
+    <section id="g-invoices"></section>
+  </div>
+
+  <!-- CRASH TEST -->
+  <div class="beat pane" id="beat-crash" hidden>
+    <div class="head">
+      <div>
+        <h1 id="crash-title">What a naive script does to a 10-seat customer</h1>
+        <p class="muted">Same customer, same switch, run on test clocks. Change the price without passing the quantity and Stripe resets it to 1.</p>
+      </div>
+      <div class="row">
+        <button type="button" class="btn" data-crash="naive">Run the naive script</button>
+        <button type="button" class="btn primary" data-crash="glidepath">Run Glidepath</button>
+      </div>
+    </div>
+    <div class="duo">
+      <section class="run over" id="crash-naive"></section>
+      <section class="run" id="crash-glidepath"></section>
+    </div>
+    <div class="trio" id="crash-cases"></div>
+  </div>
+
+  <!-- CANARY -->
+  <div class="beat pane" id="beat-canary" hidden>
+    <div class="head">
+      <div>
+        <h1 id="c-title">5% go first, everyone else waits behind them</h1>
+        <p class="muted">When the canary trips, everyone behind it is released before their price changes.</p>
+      </div>
+      <div class="row">
+        <button type="button" class="btn primary" id="c-start">Start rollout</button>
+        <button type="button" class="btn" id="c-advance">Advance canary clock</button>
+        <button type="button" class="btn" id="c-cancel">Cancel two canary subs</button>
+      </div>
+    </div>
+    <div id="c-out"></div>
+  </div>
+
+  <!-- CHARGE -->
+  <div class="beat pane" id="beat-charge" hidden>
+    <div class="duo charge">
+      <div>
+        <h1>Glidepath gets paid on Stripe too</h1>
+        <p class="muted">A flat fee through Checkout, then $0.50 for each subscriber that actually moves. A paused canary costs the customer very little.</p>
+        <button type="button" class="btn primary" id="pay">Pay the platform fee</button>
+      </div>
+      <section class="bill" id="pay-out"></section>
+    </div>
+    <blockquote>Pricing is the highest-leverage decision a SaaS company makes, and the one they're most afraid to ship.</blockquote>
+  </div>
+
+  <!-- STRIPE -->
+  <div class="beat pane" id="beat-stripe" hidden>
+    <div class="head"><div>
+      <h1>Every step runs on Stripe</h1>
+      <p class="muted" id="s-note"></p>
+    </div></div>
+    <div class="scroll"><table id="features"><thead><tr><th>Stripe feature</th><th>What Glidepath uses it for</th><th class="num">Calls so far</th></tr></thead><tbody></tbody></table></div>
+  </div>
+</main>
+
+<section class="feed" id="feed" aria-label="Webhooks and actions">
+  <h2>Webhooks and actions</h2>
+  <ul id="log"></ul>
+  <button type="button" class="btn small" id="feed-all" aria-expanded="false" aria-controls="log">Show all</button>
+</section>
+
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="/static/app.js?v=10"></script>
+</body>
+</html>
